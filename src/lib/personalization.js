@@ -1,22 +1,34 @@
 /**
- * Salesforce Personalization / Salesforce Interactions Web SDK Bridge
+ * Salesforce Personalization / Salesforce Data Cloud Web SDK Bridge
  *
- * Designed for static e-commerce deployments integrating with Salesforce
- * Personalization (Data Cloud Web SDK / Marketing Cloud Personalization).
+ * Supports:
+ * - Salesforce Data Cloud Web SDK (`c360a.min.js` -> `POST .../web/event/...`)
+ * - Marketing Cloud Personalization (`evergage.min.js`)
+ * - Salesforce Interactions SDK Launcher Chrome Extension (async injection)
  *
  * Privacy & Consent Guarantees:
  * 1. Zero non-essential tracking events are dispatched before Analytics consent.
  * 2. Customer identity (id/email) is attached ONLY when BOTH authenticated AND
  *    Analytics consent is granted.
- * 3. Optional VITE_SALESFORCE_BEACON_URL is dynamically injected ONLY after
- *    Analytics consent is granted.
+ * 3. External Salesforce SDK scripts load ONLY after Analytics consent is granted
+ *    and only from validated Salesforce CDN HTTPS origins.
  * 4. View events are deduplicated to prevent duplicate beacon calls.
  */
 
 const CONSENT_STORAGE_KEY = 'mm_cookie_consent_v1';
+const BEACON_URL_STORAGE_KEY = 'mm_sf_beacon_url_v1';
 const BEACON_SCRIPT_ID = 'mm-salesforce-interactions-sdk';
 
+const ALLOWED_SF_HOSTS = [
+  '.salesforce.com',
+  '.c360a.salesforce.com',
+  '.evgnet.com',
+  '.evergage.com',
+  '.force.com',
+];
+
 export const SF_EVENTS = Object.freeze({
+  PAGE_VIEW: 'Page View',
   PRODUCT_VIEW: 'Product View',
   ADD_TO_CART: 'Add to Cart',
   REMOVE_FROM_CART: 'Remove from Cart',
@@ -27,8 +39,10 @@ export const SF_EVENTS = Object.freeze({
   IDENTITY_SYNC: 'Identity Sync',
 });
 
-let lastViewSignature = '';
-let lastViewTimestamp = 0;
+const lastViewTimestamps = new Map();
+let consentWarnedOnce = false;
+let sdkWatchTimer = null;
+const pendingSdkQueue = [];
 
 export function readConsentPreferences() {
   try {
@@ -51,19 +65,151 @@ export function hasAnalyticsConsent() {
   return Boolean(prefs?.analytics);
 }
 
+export function isValidSalesforceBeaconUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_SF_HOSTS.some((suffix) => host === suffix.slice(1) || host.endsWith(suffix));
+  } catch {
+    return false;
+  }
+}
+
+export function getConfiguredBeaconUrl() {
+  const envUrl = import.meta.env.VITE_SALESFORCE_BEACON_URL?.trim();
+  if (envUrl && isValidSalesforceBeaconUrl(envUrl)) {
+    return envUrl;
+  }
+  try {
+    const stored = window.localStorage.getItem(BEACON_URL_STORAGE_KEY)?.trim();
+    if (stored && isValidSalesforceBeaconUrl(stored)) {
+      return stored;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return '';
+}
+
+export function saveCustomBeaconUrl(rawUrl) {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    window.localStorage.removeItem(BEACON_URL_STORAGE_KEY);
+    return { ok: true, url: '' };
+  }
+  if (!isValidSalesforceBeaconUrl(trimmed)) {
+    return {
+      ok: false,
+      error:
+        'Please enter a valid HTTPS Salesforce CDN URL (*.c360a.salesforce.com, *.evgnet.com, *.salesforce.com, or *.evergage.com).',
+    };
+  }
+  window.localStorage.setItem(BEACON_URL_STORAGE_KEY, trimmed);
+  initSalesforceBeaconIfConsented();
+  return { ok: true, url: trimmed };
+}
+
+function getSalesforceSdk() {
+  if (typeof window === 'undefined') return null;
+  return window.SalesforceInteractions || window.Evergage || null;
+}
+
+/**
+ * Propagates visitor consent choices into SalesforceInteractions SDK if present.
+ */
+export function syncSalesforceConsent(prefs) {
+  if (typeof window === 'undefined' || !prefs) return false;
+  const sdk = getSalesforceSdk();
+  if (!sdk) return false;
+
+  const consents = [
+    {
+      provider: 'MossAndMeridian',
+      purpose: sdk.ConsentPurpose?.Tracking || 'Tracking',
+      status: prefs.analytics
+        ? sdk.ConsentStatus?.OptIn || 'Opt In'
+        : sdk.ConsentStatus?.OptOut || 'Opt Out',
+    },
+    {
+      provider: 'MossAndMeridian',
+      purpose: sdk.ConsentPurpose?.Personalization || 'Personalization',
+      status: prefs.marketing
+        ? sdk.ConsentStatus?.OptIn || 'Opt In'
+        : sdk.ConsentStatus?.OptOut || 'Opt Out',
+    },
+  ];
+
+  try {
+    if (typeof sdk.updateConsents === 'function') {
+      sdk.updateConsents(consents);
+      return true;
+    }
+  } catch {
+    // Ignore if external SDK expects custom initialization
+  }
+  return false;
+}
+
+function flushPendingQueue() {
+  const sdk = getSalesforceSdk();
+  if (!sdk || typeof sdk.sendEvent !== 'function') return false;
+  if (!hasAnalyticsConsent()) return false;
+
+  syncSalesforceConsent(readConsentPreferences());
+
+  while (pendingSdkQueue.length > 0) {
+    const item = pendingSdkQueue.shift();
+    try {
+      sdk.sendEvent(item.sfEvent);
+      console.info(
+        `[MOSS & MERIDIAN][Salesforce SDK Sent] ${item.eventName}`,
+        item.sfEvent
+      );
+    } catch (err) {
+      console.warn(
+        `[MOSS & MERIDIAN][Salesforce SDK Error] Failed to send ${item.eventName}:`,
+        err
+      );
+    }
+  }
+  return true;
+}
+
+function ensureSdkWatcher() {
+  if (sdkWatchTimer || typeof window === 'undefined') return;
+  let attempts = 0;
+  sdkWatchTimer = window.setInterval(() => {
+    attempts += 1;
+    if (flushPendingQueue() || attempts >= 40) {
+      window.clearInterval(sdkWatchTimer);
+      sdkWatchTimer = null;
+    }
+  }, 250);
+}
+
 /**
  * Dynamically loads the Salesforce Personalization Web SDK script if configured
- * via VITE_SALESFORCE_BEACON_URL and only after Analytics consent is granted.
+ * via VITE_SALESFORCE_BEACON_URL or saved in localStorage, ONLY after Analytics consent.
  */
 export function initSalesforceBeaconIfConsented() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   if (!hasAnalyticsConsent()) return false;
 
-  const beaconUrl = import.meta.env.VITE_SALESFORCE_BEACON_URL?.trim();
+  // Always watch for an externally injected SDK (e.g., Salesforce Chrome Extension)
+  ensureSdkWatcher();
+
+  const beaconUrl = getConfiguredBeaconUrl();
   if (!beaconUrl) return false;
 
-  if (document.getElementById(BEACON_SCRIPT_ID)) {
-    return true;
+  const existing = document.getElementById(BEACON_SCRIPT_ID);
+  if (existing) {
+    if (existing.src === beaconUrl) {
+      flushPendingQueue();
+      return true;
+    }
+    existing.remove();
   }
 
   const script = document.createElement('script');
@@ -71,40 +217,33 @@ export function initSalesforceBeaconIfConsented() {
   script.src = beaconUrl;
   script.async = true;
   script.onload = () => {
-    syncSalesforceConsent(readConsentPreferences());
+    console.info('[MOSS & MERIDIAN][Salesforce Beacon] Loaded', beaconUrl);
+    const sdk = getSalesforceSdk();
+    if (sdk && typeof sdk.init === 'function') {
+      try {
+        const prefs = readConsentPreferences();
+        sdk.init({
+          consents: [
+            {
+              provider: 'MossAndMeridian',
+              purpose: sdk.ConsentPurpose?.Tracking || 'Tracking',
+              status: prefs?.analytics
+                ? sdk.ConsentStatus?.OptIn || 'Opt In'
+                : sdk.ConsentStatus?.OptOut || 'Opt Out',
+            },
+          ],
+        });
+      } catch {
+        // Ignore if beacon already auto-initialized
+      }
+    }
+    flushPendingQueue();
+  };
+  script.onerror = () => {
+    console.error('[MOSS & MERIDIAN][Salesforce Beacon] Failed to load script:', beaconUrl);
   };
   document.head.appendChild(script);
   return true;
-}
-
-/**
- * Propagates visitor consent choices into SalesforceInteractions SDK if present.
- */
-export function syncSalesforceConsent(prefs) {
-  if (typeof window === 'undefined' || !prefs) return;
-  const sdk = window.SalesforceInteractions;
-  if (!sdk || typeof sdk.updateConsents !== 'function') return;
-
-  try {
-    sdk.updateConsents([
-      {
-        provider: 'MossAndMeridian',
-        purpose: sdk.ConsentPurpose?.Tracking || 'Tracking',
-        status: prefs.analytics
-          ? sdk.ConsentStatus?.OptIn || 'Opt In'
-          : sdk.ConsentStatus?.OptOut || 'Opt Out',
-      },
-      {
-        provider: 'MossAndMeridian',
-        purpose: sdk.ConsentPurpose?.Personalization || 'Personalization',
-        status: prefs.marketing
-          ? sdk.ConsentStatus?.OptIn || 'Opt In'
-          : sdk.ConsentStatus?.OptOut || 'Opt Out',
-      },
-    ]);
-  } catch {
-    // Ignore if external SDK expects a custom consent schema
-  }
 }
 
 function toSalesforcePayload(eventName, payload, customerIdentity) {
@@ -122,6 +261,17 @@ function toSalesforcePayload(eventName, payload, customerIdentity) {
       : undefined;
 
   switch (eventName) {
+    case SF_EVENTS.PAGE_VIEW:
+      return {
+        interaction: {
+          name: 'Page View',
+          pageType: payload.pageType,
+          url: payload.url,
+          title: payload.title,
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+
     case SF_EVENTS.PRODUCT_VIEW:
       return {
         interaction: {
@@ -224,24 +374,34 @@ function toSalesforcePayload(eventName, payload, customerIdentity) {
 }
 
 /**
- * Dispatches consent-gated events to SalesforceInteractions / Evergage / custom bridge.
+ * Dispatches consent-gated events to SalesforceInteractions / Evergage / mmDataLayer / Console.
  */
 export function trackPersonalizationEvent(eventName, payload = {}, customerIdentity = null) {
   if (typeof window === 'undefined') return false;
-  if (!hasAnalyticsConsent()) return false;
+
+  if (!hasAnalyticsConsent()) {
+    if (!consentWarnedOnce) {
+      consentWarnedOnce = true;
+      console.warn(
+        '[MOSS & MERIDIAN][Tracking Paused] Analytics & Personalization cookie consent has not been granted yet. Click "Accept All" or enable Analytics in Cookie Settings to capture events.'
+      );
+    }
+    return false;
+  }
 
   const now = Date.now();
   if (
     eventName === SF_EVENTS.PRODUCT_VIEW ||
     eventName === SF_EVENTS.CART_VIEW ||
-    eventName === SF_EVENTS.CATEGORY_VIEW
+    eventName === SF_EVENTS.CATEGORY_VIEW ||
+    eventName === SF_EVENTS.PAGE_VIEW
   ) {
-    const signature = `${eventName}:${payload?.productId || payload?.category || 'view'}`;
-    if (signature === lastViewSignature && now - lastViewTimestamp < 1200) {
+    const signature = `${eventName}:${payload?.productId || payload?.category || payload?.url || 'view'}`;
+    const prev = lastViewTimestamps.get(signature) || 0;
+    if (now - prev < 1200) {
       return false;
     }
-    lastViewSignature = signature;
-    lastViewTimestamp = now;
+    lastViewTimestamps.set(signature, now);
   }
 
   const sfEvent = toSalesforcePayload(eventName, payload, customerIdentity);
@@ -261,24 +421,30 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
       : {}),
   };
 
-  // Expose read-only runtime queue for Salesforce Sitemap debugging (only when consented)
+  // 1. Runtime DataLayer + CustomEvent for Sitemap listeners & debugging
   window.mmDataLayer = window.mmDataLayer || [];
   window.mmDataLayer.push(envelope);
+  window.dispatchEvent(new CustomEvent('mm:interaction', { detail: envelope }));
 
-  // 1. Official Salesforce Interactions Web SDK (Data Cloud / Personalization)
-  if (
-    window.SalesforceInteractions &&
-    typeof window.SalesforceInteractions.sendEvent === 'function'
-  ) {
-    window.SalesforceInteractions.sendEvent(sfEvent);
+  // 2. Console statement for every tracked user interaction
+  console.info(`[MOSS & MERIDIAN][Interaction] ${eventName}`, envelope);
+
+  // 3. Dispatch immediately to SalesforceInteractions / Evergage or queue until SDK finishes loading
+  const sdk = getSalesforceSdk();
+  if (sdk && typeof sdk.sendEvent === 'function') {
+    syncSalesforceConsent(readConsentPreferences());
+    try {
+      sdk.sendEvent(sfEvent);
+      console.info(`[MOSS & MERIDIAN][Salesforce SDK Sent] ${eventName}`, sfEvent);
+    } catch (err) {
+      console.warn(`[MOSS & MERIDIAN][Salesforce SDK Error] ${eventName}:`, err);
+    }
+  } else {
+    pendingSdkQueue.push({ eventName, sfEvent });
+    ensureSdkWatcher();
   }
 
-  // 2. Legacy Interaction Studio / Evergage global if present
-  if (window.Evergage && typeof window.Evergage.sendEvent === 'function') {
-    window.Evergage.sendEvent(sfEvent);
-  }
-
-  // 3. Optional custom bridge callback
+  // 4. Optional custom bridge callback
   if (typeof window.__MM_SF_BRIDGE__ === 'function') {
     window.__MM_SF_BRIDGE__(envelope);
   }
@@ -288,12 +454,11 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
 
 export function clearPersonalizationIdentity() {
   if (typeof window === 'undefined') return;
-  if (
-    window.SalesforceInteractions &&
-    typeof window.SalesforceInteractions.reinit === 'function'
-  ) {
+  console.info('[MOSS & MERIDIAN][Interaction] Identity Cleared');
+  const sdk = getSalesforceSdk();
+  if (sdk && typeof sdk.reinit === 'function') {
     try {
-      window.SalesforceInteractions.reinit();
+      sdk.reinit();
     } catch {
       // Ignore reinit issues
     }
@@ -301,4 +466,16 @@ export function clearPersonalizationIdentity() {
   if (typeof window.__MM_SF_CLEAR_IDENTITY__ === 'function') {
     window.__MM_SF_CLEAR_IDENTITY__();
   }
+}
+
+export function getPersonalizationDiagnostics() {
+  if (typeof window === 'undefined') return null;
+  const sdk = getSalesforceSdk();
+  return {
+    analyticsConsent: hasAnalyticsConsent(),
+    beaconUrl: getConfiguredBeaconUrl() || null,
+    sdkDetected: Boolean(sdk),
+    queuedCount: pendingSdkQueue.length,
+    capturedEvents: Array.isArray(window.mmDataLayer) ? [...window.mmDataLayer] : [],
+  };
 }

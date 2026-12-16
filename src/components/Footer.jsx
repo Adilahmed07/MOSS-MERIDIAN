@@ -151,6 +151,7 @@ export default function Footer() {
           <div className="site-footer__legal">
             <Link to="/privacy">Privacy</Link>
             <Link to="/terms">Terms</Link>
+            <Link to="/salesforce">Salesforce SDK</Link>
             <button type="button" onClick={() => openPreferences(true)}>
               Cookie Preferences
             </button>

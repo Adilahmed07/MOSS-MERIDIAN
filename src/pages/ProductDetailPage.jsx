@@ -5,6 +5,7 @@ import { COLLECTIONS } from '../data/collections';
 import { formatINR, formatDate, SHIPPING_THRESHOLD_INR } from '../lib/format';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { useConsent } from '../context/ConsentContext';
 import { SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
 import ProductCard from '../components/ProductCard';
 import './ProductDetailPage.css';
@@ -14,6 +15,7 @@ export default function ProductDetailPage() {
   const product = getProductById(id);
   const { addToCart } = useCart();
   const { user } = useAuth();
+  const { analyticsAllowed } = useConsent();
 
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
@@ -46,7 +48,7 @@ export default function ProductDetailPage() {
           }
         : null
     );
-  }, [product, user]);
+  }, [product, user, analyticsAllowed]);
 
   if (!product) {
     return (

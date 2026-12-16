@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { useConsent } from '../context/ConsentContext';
 import { formatINR, SHIPPING_THRESHOLD_INR } from '../lib/format';
 import { SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
 import './CartPage.css';
@@ -9,6 +10,7 @@ import './CartPage.css';
 export default function CartPage() {
   const { items, subtotal, deliveryFee, total, updateQuantity, removeFromCart } = useCart();
   const { user } = useAuth();
+  const { analyticsAllowed } = useConsent();
 
   useEffect(() => {
     trackPersonalizationEvent(
@@ -26,7 +28,7 @@ export default function CartPage() {
       },
       user ? { id: user.id, email: user.email } : null
     );
-  }, [items, subtotal, user]);
+  }, [items, subtotal, user, analyticsAllowed]);
 
   const remainingForFree = Math.max(0, SHIPPING_THRESHOLD_INR - subtotal);
 

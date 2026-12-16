@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { PRODUCTS, PRODUCT_CATEGORIES } from '../data/products';
 import { COLLECTIONS } from '../data/collections';
 import { useAuth } from '../context/AuthContext';
+import { useConsent } from '../context/ConsentContext';
 import { SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
 import ProductCard from '../components/ProductCard';
 import './ShopPage.css';
@@ -17,6 +18,7 @@ const PRICE_RANGES = [
 export default function ShopPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
+  const { analyticsAllowed } = useConsent();
 
   const initialCategory = searchParams.get('category') || 'All';
   const initialCollection = searchParams.get('collection') || 'all';
@@ -123,7 +125,7 @@ export default function ShopPage() {
       },
       user ? { id: user.id, email: user.email } : null
     );
-  }, [category, collectionFilter, searchQuery, user]);
+  }, [category, collectionFilter, searchQuery, user, analyticsAllowed]);
 
   return (
     <div

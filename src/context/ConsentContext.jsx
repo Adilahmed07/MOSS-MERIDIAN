@@ -37,6 +37,11 @@ export function ConsentProvider({ children }) {
     }
 
     syncSalesforceConsent(record);
+    console.info('[MOSS & MERIDIAN][Interaction] Consent Updated', {
+      essential: record.essential,
+      analytics: record.analytics,
+      marketing: record.marketing,
+    });
     if (record.analytics) {
       initSalesforceBeaconIfConsented();
     } else {

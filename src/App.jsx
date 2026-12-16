@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, useLocation, Link } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
-import { ConsentProvider } from './context/ConsentContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ConsentProvider, useConsent } from './context/ConsentContext';
 import { CartProvider } from './context/CartContext';
+import { SF_EVENTS, trackPersonalizationEvent } from './lib/personalization';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import CookieConsent from './components/CookieConsent';
@@ -21,9 +22,13 @@ import CartPage from './pages/CartPage';
 import CheckoutPage from './pages/CheckoutPage';
 import OrderSuccessPage from './pages/OrderSuccessPage';
 import LegalPage from './pages/LegalPage';
+import SalesforcePage from './pages/SalesforcePage';
 
 function ScrollToTop() {
-  const { pathname, hash } = useLocation();
+  const { pathname, search, hash } = useLocation();
+  const { user } = useAuth();
+  const { analyticsAllowed } = useConsent();
+
   useEffect(() => {
     if (hash) {
       const target = document.getElementById(hash.slice(1));
@@ -34,6 +39,19 @@ function ScrollToTop() {
     }
     window.scrollTo(0, 0);
   }, [pathname, hash]);
+
+  useEffect(() => {
+    trackPersonalizationEvent(
+      SF_EVENTS.PAGE_VIEW,
+      {
+        pageType: pathname === '/' ? 'home' : pathname.replace(/^\//, '').split('/')[0],
+        url: `${pathname}${search}`,
+        title: document.title,
+      },
+      user ? { id: user.id, email: user.email, fullName: user.user_metadata?.full_name } : null
+    );
+  }, [pathname, search, user, analyticsAllowed]);
+
   return null;
 }
 
@@ -85,6 +103,7 @@ export default function App() {
                   <Route path="/order-success" element={<OrderSuccessPage />} />
                   <Route path="/privacy" element={<LegalPage type="privacy" />} />
                   <Route path="/terms" element={<LegalPage type="terms" />} />
+                  <Route path="/salesforce" element={<SalesforcePage />} />
                   <Route path="*" element={<NotFoundPage />} />
                 </Routes>
               </main>
