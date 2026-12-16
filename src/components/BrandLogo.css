@@ -1,0 +1,51 @@
+.brand-logo__link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.brand-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.72rem;
+}
+
+.brand-logo--dark {
+  color: var(--forest);
+}
+
+.brand-logo--light {
+  color: var(--ivory);
+}
+
+.brand-logo__emblem {
+  flex-shrink: 0;
+}
+
+.brand-logo__text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1;
+}
+
+.brand-logo__wordmark {
+  font-family: var(--font-serif);
+  font-size: 1.24rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.brand-logo--sm .brand-logo__wordmark {
+  font-size: 1.05rem;
+  letter-spacing: 0.12em;
+}
+
+.brand-logo__sub {
+  font-family: var(--font-sans);
+  font-size: 0.56rem;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  opacity: 0.68;
+  margin-top: 0.24rem;
+}

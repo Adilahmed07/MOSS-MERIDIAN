@@ -1,0 +1,364 @@
+.hero {
+  padding-top: clamp(2.5rem, 5vw, 4.25rem);
+  padding-bottom: clamp(4rem, 7vw, 6.5rem);
+}
+
+.hero__grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: clamp(2.5rem, 5vw, 5rem);
+  align-items: center;
+}
+
+.hero__title {
+  margin-top: 1.15rem;
+}
+
+.hero__title em {
+  font-style: italic;
+  color: var(--moss);
+}
+
+.hero__subtitle {
+  margin-top: 1.5rem;
+  max-width: 44ch;
+}
+
+.hero__actions {
+  margin-top: 2.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.75rem;
+}
+
+.hero__notes {
+  margin-top: 3.25rem;
+  padding-top: 1.75rem;
+  border-top: 1px solid var(--border-hairline);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.25rem;
+}
+
+.hero__note-num {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 1.75rem;
+  color: var(--forest);
+  line-height: 1.1;
+}
+
+.hero__note-label {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+.hero__visual {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.hero__image-wrap {
+  aspect-ratio: 4 / 3;
+  box-shadow: var(--shadow-editorial);
+}
+
+.hero__caption {
+  font-size: 0.76rem;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  text-align: right;
+}
+
+/* Section Head */
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1.25rem;
+  margin-bottom: clamp(2rem, 4vw, 3.25rem);
+}
+
+.section-head h2 {
+  margin-top: 0.55rem;
+}
+
+/* Asymmetric Collections Mosaic */
+.collections-mosaic {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: clamp(1.5rem, 2.5vw, 2.25rem);
+}
+
+.collection-tile {
+  grid-column: span 4;
+  display: flex;
+  flex-direction: column;
+}
+
+.collection-tile--featured {
+  grid-column: span 8;
+}
+
+.collection-tile:nth-child(2) {
+  grid-column: span 4;
+}
+
+.collection-tile:nth-child(3),
+.collection-tile:nth-child(4),
+.collection-tile:nth-child(5) {
+  grid-column: span 4;
+}
+
+.collection-tile__media {
+  aspect-ratio: 16 / 10;
+  width: 100%;
+}
+
+.collection-tile--featured .collection-tile__media {
+  aspect-ratio: 16 / 9;
+}
+
+.collection-tile__info {
+  padding-top: 1rem;
+}
+
+.collection-tile__title {
+  margin-top: 0.35rem;
+  font-size: 1.6rem;
+  color: var(--forest);
+  transition: color var(--transition-fast);
+}
+
+.collection-tile:hover .collection-tile__title {
+  color: var(--terracotta);
+}
+
+.collection-tile__sub {
+  margin-top: 0.2rem;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+/* Product Grid */
+.product-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: clamp(1.5rem, 2.5vw, 2.25rem);
+}
+
+/* Story Split */
+.story-split {
+  display: grid;
+  grid-template-columns: 0.95fr 1.05fr;
+  gap: clamp(2.5rem, 5vw, 5rem);
+  align-items: center;
+}
+
+.story-split__media {
+  aspect-ratio: 4 / 3;
+}
+
+.story-split__content {
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+}
+
+.story-split__content em {
+  font-style: italic;
+}
+
+.story-split__detail {
+  font-size: 0.94rem;
+  color: var(--ink-muted);
+  border-left: 2px solid var(--sage);
+  padding-left: 1rem;
+}
+
+/* Full-width Lifestyle Banner */
+.lifestyle-banner {
+  position: relative;
+  min-height: clamp(420px, 60vh, 640px);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  background-color: var(--forest-deep);
+}
+
+.lifestyle-banner__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lifestyle-banner__overlay {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  padding-block: clamp(3rem, 6vw, 5rem);
+  background: linear-gradient(
+    to top,
+    rgba(20, 34, 26, 0.84) 0%,
+    rgba(20, 34, 26, 0.42) 60%,
+    rgba(20, 34, 26, 0.05) 100%
+  );
+  color: var(--ivory);
+}
+
+.lifestyle-banner__inner {
+  max-width: 720px;
+  margin-inline: 0;
+}
+
+.lifestyle-banner__title {
+  color: var(--ivory);
+  margin-top: 0.65rem;
+  margin-bottom: 1.75rem;
+}
+
+/* Pillars */
+.pillars-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2.25rem;
+}
+
+.pillar {
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border-light);
+}
+
+.pillar__num {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 1.4rem;
+  color: var(--sage-soft);
+  margin-bottom: 0.85rem;
+}
+
+.pillar__title {
+  font-size: 1.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.pillar__desc {
+  font-size: 0.9rem;
+  line-height: 1.65;
+  color: rgba(246, 243, 236, 0.78);
+}
+
+/* Testimonials */
+.testimonials-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: clamp(1.75rem, 3vw, 3rem);
+}
+
+.testimonial {
+  margin: 0;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+
+.testimonial__quote {
+  font-family: var(--font-serif);
+  font-size: 1.38rem;
+  line-height: 1.4;
+  color: var(--forest);
+}
+
+.testimonial__footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.testimonial__author {
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--charcoal);
+}
+
+.testimonial__meta {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+/* Newsletter Band */
+.newsletter-band {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: clamp(2rem, 5vw, 4.5rem);
+  align-items: center;
+}
+
+.newsletter-band__copy h2 {
+  margin-top: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.newsletter-band__form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.75rem;
+}
+
+.newsletter-band__msg {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1080px) {
+  .product-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .pillars-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .hero__grid,
+  .story-split,
+  .newsletter-band {
+    grid-template-columns: 1fr;
+  }
+
+  .collection-tile,
+  .collection-tile--featured,
+  .collection-tile:nth-child(2),
+  .collection-tile:nth-child(3),
+  .collection-tile:nth-child(4),
+  .collection-tile:nth-child(5) {
+    grid-column: span 12;
+  }
+
+  .testimonials-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .product-grid,
+  .pillars-grid,
+  .newsletter-band__form {
+    grid-template-columns: 1fr;
+  }
+
+  .hero__notes {
+    grid-template-columns: 1fr 1fr;
+  }
+}

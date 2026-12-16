@@ -1,0 +1,52 @@
+# MOSS & MERIDIAN — Netlify Static Deployment & Salesforce Personalization Guide
+
+This storefront is a **100% static React + Vite application** pre-configured for **Netlify** (`netlify.toml` and `public/_redirects`) using browser `localStorage` persistence (cart, demo orders, newsletter, consent, and PBKDF2-SHA256 hashed user accounts) and **Salesforce Personalization** activity tracking.
+
+---
+
+## 1. Deploying on Netlify (Browser / Drag & Drop or GitHub)
+
+### Option A: Netlify Drop (Browser Only — Fastest)
+1. *(Optional)* If you already have your Salesforce Web SDK CDN URL, add it to `.env`:
+   ```env
+   VITE_SALESFORCE_BEACON_URL=https://cdn.evgnet.com/beacon/<account>/<dataset>/scripts/evergage.min.js
+   ```
+   and run `npm run build`.
+2. Open **https://app.netlify.com/drop** in Chrome.
+3. Drag and drop the **`dist`** folder into Netlify Drop.
+
+### Option B: GitHub + Netlify
+1. Connect your repository in Netlify (`Build command: npm run build`, `Publish directory: dist` — read automatically from `netlify.toml`).
+2. Add `VITE_SALESFORCE_BEACON_URL` under **Site configuration → Environment variables** and trigger a deploy.
+
+---
+
+## 2. Salesforce Personalization Tracking Architecture
+
+All tracking is centralized in `src/lib/personalization.js` and gated by visitor consent from `src/context/ConsentContext.jsx`.
+
+- **Before consent:** `VITE_SALESFORCE_BEACON_URL` is **not** loaded and zero tracking events fire.
+- **After Analytics consent (`Accept All` or `Customize → Analytics`):** The beacon script loads dynamically and `SalesforceInteractions.updateConsents(...)` is synced.
+
+### Tracked Lifecycle Events
+Formatted for `window.SalesforceInteractions.sendEvent(...)`, `window.Evergage.sendEvent(...)`, and `window.mmDataLayer`:
+- `Category View` (`/shop` and category/collection filters)
+- `Product View` (`/product/:id`)
+- `Add to Cart` & `Remove from Cart`
+- `Cart View` (`/cart`)
+- `Checkout Started` (`/checkout`)
+- `Order Completed` (`/order-success`)
+- `Identity Sync` (after authentication + Analytics consent)
+
+### Consistent DOM Selectors
+- Page type: `[data-sf-page-type]` (`home`, `category`, `product`, `collections`, `about`, `cart`, `checkout`, `order_confirmation`, `login`, `register`, `account`)
+- Product attributes: `[data-sf-product-id]`, `[data-sf-product-name]`, `[data-sf-category]`, `[data-sf-collection]`, `[data-sf-price]`, `[data-sf-currency="INR"]`, `[data-sf-availability]`, `[data-sf-url]`
+- Action buttons: `[data-sf-action="add-to-cart"]`, `[data-sf-action="remove-from-cart"]`
+- Cart / Order totals: `[data-sf-cart-count]`, `[data-sf-cart-subtotal]`, `[data-sf-cart-total]`, `[data-sf-order-id]`, `[data-sf-order-total]`
+- Authenticated account: `[data-sf-customer-id]`
+
+### Verifying Events in Chrome DevTools Console
+After accepting Analytics cookies, open Chrome DevTools Console and inspect:
+```js
+window.mmDataLayer
+```
