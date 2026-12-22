@@ -37,6 +37,18 @@ export default function OrderSuccessPage() {
       data-sf-page-type="order_confirmation"
       data-sf-order-id={order?.orderNumber || ''}
       data-sf-order-total={order?.total || 0}
+      data-sf-order-items={
+        order
+          ? JSON.stringify(
+              order.items.map((i) => ({
+                catalogObjectType: 'Product',
+                catalogObjectId: i.id,
+                quantity: i.quantity,
+                price: i.price,
+              }))
+            )
+          : '[]'
+      }
       data-sf-currency="INR"
     >
       <div className="container success-card">

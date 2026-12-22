@@ -318,34 +318,7 @@ function toSalesforcePayload(eventName, payload, customerIdentity, sdk = null) {
   }
 }
 
-function hasActiveSitemap(sdk) {
-  if (!sdk) return false;
-  try {
-    if (typeof sdk.getSitemapResult === 'function') {
-      const res = sdk.getSitemapResult();
-      if (res && res.pageType) return true;
-    }
-  } catch {
-    // Ignore sitemap inspection errors
-  }
-  return Boolean(window.__MM_SITEMAP_ACTIVE__);
-}
-
 function dispatchToSdk(sdk, eventName, sfEvent) {
-  // If an external Salesforce Sitemap is actively managing page/DOM events,
-  // avoid sending duplicate Page View / Product View / Purchase events for the same navigation.
-  if (
-    hasActiveSitemap(sdk) &&
-    (eventName === SF_EVENTS.PAGE_VIEW ||
-      eventName === SF_EVENTS.CATEGORY_VIEW ||
-      eventName === SF_EVENTS.PRODUCT_VIEW ||
-      eventName === SF_EVENTS.CART_VIEW ||
-      eventName === SF_EVENTS.CHECKOUT_STARTED ||
-      eventName === SF_EVENTS.ORDER_COMPLETED)
-  ) {
-    return true;
-  }
-
   try {
     sdk.sendEvent(sfEvent);
     console.info(

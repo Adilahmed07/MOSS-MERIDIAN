@@ -66,6 +66,7 @@ export default function ProductCard({ product }) {
             className="btn btn--primary btn--sm"
             data-sf-action="add-to-cart"
             data-sf-product-id={product.id}
+            data-sf-quantity="1"
             onClick={() => addToCart(product, 1)}
           >
             Add to Bag

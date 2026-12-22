@@ -167,6 +167,7 @@ export default function ProductDetailPage() {
                 className="btn btn--primary pdp-add-btn"
                 data-sf-action="add-to-cart"
                 data-sf-product-id={product.id}
+                data-sf-quantity={quantity}
                 onClick={() => addToCart(product, quantity)}
               >
                 Add to Bag · {formatINR(product.price * quantity)}
