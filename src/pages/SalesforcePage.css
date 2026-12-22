@@ -21,6 +21,21 @@
   padding: clamp(1.5rem, 3vw, 2.25rem);
 }
 
+.sf-panel--full {
+  grid-column: 1 / -1;
+}
+
+.sf-sitemap-code {
+  margin: 0;
+  padding: 1.15rem;
+  background-color: var(--forest-deep);
+  color: var(--ivory);
+  font-size: 0.76rem;
+  line-height: 1.5;
+  overflow-x: auto;
+  max-height: 380px;
+}
+
 .sf-panel h2 {
   margin-bottom: 1.25rem;
 }

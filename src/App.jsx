@@ -1,9 +1,13 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { BrowserRouter, Routes, Route, useLocation, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ConsentProvider, useConsent } from './context/ConsentContext';
 import { CartProvider } from './context/CartContext';
-import { SF_EVENTS, trackPersonalizationEvent } from './lib/personalization';
+import {
+  notifySalesforceRouteChange,
+  SF_EVENTS,
+  trackPersonalizationEvent,
+} from './lib/personalization';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import CookieConsent from './components/CookieConsent';
@@ -28,6 +32,7 @@ function ScrollToTop() {
   const { pathname, search, hash } = useLocation();
   const { user } = useAuth();
   const { analyticsAllowed } = useConsent();
+  const hasMountedRef = useRef(false);
 
   useEffect(() => {
     if (hash) {
@@ -41,6 +46,12 @@ function ScrollToTop() {
   }, [pathname, hash]);
 
   useEffect(() => {
+    if (hasMountedRef.current) {
+      notifySalesforceRouteChange();
+    } else {
+      hasMountedRef.current = true;
+    }
+
     trackPersonalizationEvent(
       SF_EVENTS.PAGE_VIEW,
       {

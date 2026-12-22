@@ -4,7 +4,7 @@
  * Supports:
  * - Salesforce Data Cloud Web SDK (`c360a.min.js` -> `POST .../web/event/...`)
  * - Marketing Cloud Personalization (`evergage.min.js`)
- * - Salesforce Interactions SDK Launcher Chrome Extension (async injection)
+ * - Salesforce Interactions SDK Launcher Chrome Extension (late/async injection)
  *
  * Privacy & Consent Guarantees:
  * 1. Zero non-essential tracking events are dispatched before Analytics consent.
@@ -42,6 +42,7 @@ export const SF_EVENTS = Object.freeze({
 const lastViewTimestamps = new Map();
 let consentWarnedOnce = false;
 let sdkWatchTimer = null;
+let sdkHookedRef = null;
 const pendingSdkQueue = [];
 
 export function readConsentPreferences() {
@@ -117,7 +118,7 @@ function getSalesforceSdk() {
 }
 
 /**
- * Propagates visitor consent choices into SalesforceInteractions SDK if present.
+ * Ensures Data Cloud / Personalization SDK receives OptIn/OptOut consent.
  */
 export function syncSalesforceConsent(prefs) {
   if (typeof window === 'undefined' || !prefs) return false;
@@ -152,41 +153,242 @@ export function syncSalesforceConsent(prefs) {
   return false;
 }
 
+function toSalesforcePayload(eventName, payload, customerIdentity, sdk = null) {
+  const userSection =
+    customerIdentity?.id && hasAnalyticsConsent()
+      ? {
+          identities: {
+            customerId: customerIdentity.id,
+            emailAddress: customerIdentity.email || undefined,
+          },
+          attributes: customerIdentity.fullName
+            ? { fullName: customerIdentity.fullName }
+            : undefined,
+        }
+      : undefined;
+
+  switch (eventName) {
+    case SF_EVENTS.PAGE_VIEW:
+      return {
+        interaction: {
+          name: 'Page View',
+          eventType: 'userEngagement',
+          pageType: payload.pageType,
+          url: payload.url,
+          title: payload.title,
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+
+    case SF_EVENTS.CATEGORY_VIEW:
+      return {
+        interaction: {
+          name: 'Category View',
+          eventType: 'userEngagement',
+          category: payload.category,
+          collection: payload.collection,
+          searchQuery: payload.searchQuery,
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+
+    case SF_EVENTS.PRODUCT_VIEW:
+      return {
+        interaction: {
+          name:
+            sdk?.CatalogObjectInteractionName?.ViewCatalogObject || 'View Catalog Object',
+          catalogObject: {
+            type: 'Product',
+            id: payload.productId,
+            attributes: {
+              name: payload.productName,
+              category: payload.category,
+              collection: payload.collection,
+              price: payload.price,
+              currency: 'INR',
+              url: payload.url,
+              imageUrl: payload.imageUrl,
+              availability: payload.availability,
+            },
+          },
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+
+    case SF_EVENTS.ADD_TO_CART:
+      return {
+        interaction: {
+          name: sdk?.CartInteractionName?.AddToCart || 'Add To Cart',
+          lineItem: {
+            catalogObjectType: 'Product',
+            catalogObjectId: payload.productId,
+            quantity: payload.quantity,
+            price: payload.price,
+            currency: 'INR',
+            attributes: {
+              name: payload.productName,
+              category: payload.category,
+              url: payload.url,
+            },
+          },
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+
+    case SF_EVENTS.REMOVE_FROM_CART:
+      return {
+        interaction: {
+          name: sdk?.CartInteractionName?.RemoveFromCart || 'Remove From Cart',
+          lineItem: {
+            catalogObjectType: 'Product',
+            catalogObjectId: payload.productId,
+            quantity: payload.quantity,
+            price: payload.price,
+            currency: 'INR',
+            attributes: {
+              name: payload.productName,
+              category: payload.category,
+              url: payload.url,
+            },
+          },
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+
+    case SF_EVENTS.CART_VIEW:
+    case SF_EVENTS.CHECKOUT_STARTED:
+      return {
+        interaction: {
+          name: eventName,
+          eventType: 'userEngagement',
+          currency: 'INR',
+          subtotal: payload.subtotal,
+          total: payload.total ?? payload.subtotal,
+          lineItems: (payload.items || []).map((item) => ({
+            catalogObjectType: 'Product',
+            catalogObjectId: item.productId,
+            quantity: item.quantity,
+            price: item.price,
+            attributes: {
+              name: item.productName,
+              category: item.category,
+            },
+          })),
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+
+    case SF_EVENTS.ORDER_COMPLETED:
+      return {
+        interaction: {
+          name: sdk?.OrderInteractionName?.Purchase || 'Purchase',
+          order: {
+            id: payload.orderNumber,
+            currency: 'INR',
+            totalValue: payload.total,
+            subtotal: payload.subtotal,
+            deliveryFee: payload.deliveryFee,
+            lineItems: (payload.items || []).map((item) => ({
+              catalogObjectType: 'Product',
+              catalogObjectId: item.productId,
+              quantity: item.quantity,
+              price: item.price,
+              attributes: {
+                name: item.productName,
+                category: item.category,
+              },
+            })),
+          },
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+
+    default:
+      return {
+        interaction: {
+          name: eventName,
+          ...payload,
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+  }
+}
+
+function dispatchToSdk(sdk, eventName, sfEvent) {
+  try {
+    sdk.sendEvent(sfEvent);
+    console.info(
+      `[MOSS & MERIDIAN][Salesforce SDK -> sendEvent] ${eventName}`,
+      sfEvent
+    );
+    return true;
+  } catch (err) {
+    console.warn(`[MOSS & MERIDIAN][Salesforce SDK Error] ${eventName}:`, err);
+    return false;
+  }
+}
+
 function flushPendingQueue() {
   const sdk = getSalesforceSdk();
   if (!sdk || typeof sdk.sendEvent !== 'function') return false;
   if (!hasAnalyticsConsent()) return false;
 
-  syncSalesforceConsent(readConsentPreferences());
+  if (sdkHookedRef !== sdk) {
+    sdkHookedRef = sdk;
+    syncSalesforceConsent(readConsentPreferences());
+    console.info('[MOSS & MERIDIAN][Salesforce SDK] Connected & Consent Synced (Opt In)');
+  } else {
+    syncSalesforceConsent(readConsentPreferences());
+  }
 
   while (pendingSdkQueue.length > 0) {
     const item = pendingSdkQueue.shift();
-    try {
-      sdk.sendEvent(item.sfEvent);
-      console.info(
-        `[MOSS & MERIDIAN][Salesforce SDK Sent] ${item.eventName}`,
-        item.sfEvent
-      );
-    } catch (err) {
-      console.warn(
-        `[MOSS & MERIDIAN][Salesforce SDK Error] Failed to send ${item.eventName}:`,
-        err
-      );
-    }
+    const freshPayload = toSalesforcePayload(
+      item.eventName,
+      item.payload,
+      item.customerIdentity,
+      sdk
+    );
+    dispatchToSdk(sdk, item.eventName, freshPayload);
   }
   return true;
 }
 
-function ensureSdkWatcher() {
-  if (sdkWatchTimer || typeof window === 'undefined') return;
-  let attempts = 0;
+/**
+ * Watches continuously for SalesforceInteractions (including late injection from
+ * the Salesforce Interactions SDK Launcher Chrome extension).
+ */
+export function startSdkWatcher() {
+  if (typeof window === 'undefined' || sdkWatchTimer) return;
   sdkWatchTimer = window.setInterval(() => {
-    attempts += 1;
-    if (flushPendingQueue() || attempts >= 40) {
-      window.clearInterval(sdkWatchTimer);
-      sdkWatchTimer = null;
+    const sdk = getSalesforceSdk();
+    if (sdk && hasAnalyticsConsent()) {
+      flushPendingQueue();
     }
-  }, 250);
+  }, 500);
+}
+
+/**
+ * Re-evaluates active Salesforce Sitemap pageTypes on React SPA route transitions.
+ */
+export function notifySalesforceRouteChange() {
+  if (typeof window === 'undefined') return;
+  if (!hasAnalyticsConsent()) return;
+
+  const sdk = getSalesforceSdk();
+  if (!sdk) return;
+
+  window.setTimeout(() => {
+    syncSalesforceConsent(readConsentPreferences());
+    if (typeof sdk.reinit === 'function') {
+      try {
+        sdk.reinit();
+        console.info('[MOSS & MERIDIAN][Salesforce SDK] Sitemap reinit() on SPA route change');
+      } catch {
+        // Ignore if sitemap is not initialized
+      }
+    }
+  }, 90);
 }
 
 /**
@@ -197,11 +399,13 @@ export function initSalesforceBeaconIfConsented() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   if (!hasAnalyticsConsent()) return false;
 
-  // Always watch for an externally injected SDK (e.g., Salesforce Chrome Extension)
-  ensureSdkWatcher();
+  startSdkWatcher();
 
   const beaconUrl = getConfiguredBeaconUrl();
-  if (!beaconUrl) return false;
+  if (!beaconUrl) {
+    flushPendingQueue();
+    return false;
+  }
 
   const existing = document.getElementById(BEACON_SCRIPT_ID);
   if (existing) {
@@ -246,133 +450,6 @@ export function initSalesforceBeaconIfConsented() {
   return true;
 }
 
-function toSalesforcePayload(eventName, payload, customerIdentity) {
-  const userSection =
-    customerIdentity?.id && hasAnalyticsConsent()
-      ? {
-          identities: {
-            customerId: customerIdentity.id,
-            emailAddress: customerIdentity.email || undefined,
-          },
-          attributes: customerIdentity.fullName
-            ? { fullName: customerIdentity.fullName }
-            : undefined,
-        }
-      : undefined;
-
-  switch (eventName) {
-    case SF_EVENTS.PAGE_VIEW:
-      return {
-        interaction: {
-          name: 'Page View',
-          pageType: payload.pageType,
-          url: payload.url,
-          title: payload.title,
-        },
-        ...(userSection ? { user: userSection } : {}),
-      };
-
-    case SF_EVENTS.PRODUCT_VIEW:
-      return {
-        interaction: {
-          name: 'Product View',
-          catalogObject: {
-            type: 'Product',
-            id: payload.productId,
-            attributes: {
-              name: payload.productName,
-              category: payload.category,
-              collection: payload.collection,
-              price: payload.price,
-              currency: 'INR',
-              url: payload.url,
-              imageUrl: payload.imageUrl,
-              availability: payload.availability,
-            },
-          },
-        },
-        ...(userSection ? { user: userSection } : {}),
-      };
-
-    case SF_EVENTS.ADD_TO_CART:
-    case SF_EVENTS.REMOVE_FROM_CART:
-      return {
-        interaction: {
-          name: eventName,
-          lineItem: {
-            catalogObjectType: 'Product',
-            catalogObjectId: payload.productId,
-            quantity: payload.quantity,
-            price: payload.price,
-            currency: 'INR',
-            attributes: {
-              name: payload.productName,
-              category: payload.category,
-              url: payload.url,
-            },
-          },
-        },
-        ...(userSection ? { user: userSection } : {}),
-      };
-
-    case SF_EVENTS.CART_VIEW:
-    case SF_EVENTS.CHECKOUT_STARTED:
-      return {
-        interaction: {
-          name: eventName,
-          currency: 'INR',
-          subtotal: payload.subtotal,
-          total: payload.total ?? payload.subtotal,
-          lineItems: (payload.items || []).map((item) => ({
-            catalogObjectType: 'Product',
-            catalogObjectId: item.productId,
-            quantity: item.quantity,
-            price: item.price,
-            attributes: {
-              name: item.productName,
-              category: item.category,
-            },
-          })),
-        },
-        ...(userSection ? { user: userSection } : {}),
-      };
-
-    case SF_EVENTS.ORDER_COMPLETED:
-      return {
-        interaction: {
-          name: 'Order Completed',
-          order: {
-            id: payload.orderNumber,
-            currency: 'INR',
-            totalValue: payload.total,
-            subtotal: payload.subtotal,
-            deliveryFee: payload.deliveryFee,
-            lineItems: (payload.items || []).map((item) => ({
-              catalogObjectType: 'Product',
-              catalogObjectId: item.productId,
-              quantity: item.quantity,
-              price: item.price,
-              attributes: {
-                name: item.productName,
-                category: item.category,
-              },
-            })),
-          },
-        },
-        ...(userSection ? { user: userSection } : {}),
-      };
-
-    default:
-      return {
-        interaction: {
-          name: eventName,
-          ...payload,
-        },
-        ...(userSection ? { user: userSection } : {}),
-      };
-  }
-}
-
 /**
  * Dispatches consent-gated events to SalesforceInteractions / Evergage / mmDataLayer / Console.
  */
@@ -389,6 +466,8 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
     return false;
   }
 
+  startSdkWatcher();
+
   const now = Date.now();
   if (
     eventName === SF_EVENTS.PRODUCT_VIEW ||
@@ -404,7 +483,8 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
     lastViewTimestamps.set(signature, now);
   }
 
-  const sfEvent = toSalesforcePayload(eventName, payload, customerIdentity);
+  const sdk = getSalesforceSdk();
+  const sfEvent = toSalesforcePayload(eventName, payload, customerIdentity, sdk);
   const envelope = {
     event: eventName,
     timestamp: new Date(now).toISOString(),
@@ -429,19 +509,12 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
   // 2. Console statement for every tracked user interaction
   console.info(`[MOSS & MERIDIAN][Interaction] ${eventName}`, envelope);
 
-  // 3. Dispatch immediately to SalesforceInteractions / Evergage or queue until SDK finishes loading
-  const sdk = getSalesforceSdk();
+  // 3. Dispatch immediately to SalesforceInteractions / Evergage or queue until SDK appears
   if (sdk && typeof sdk.sendEvent === 'function') {
     syncSalesforceConsent(readConsentPreferences());
-    try {
-      sdk.sendEvent(sfEvent);
-      console.info(`[MOSS & MERIDIAN][Salesforce SDK Sent] ${eventName}`, sfEvent);
-    } catch (err) {
-      console.warn(`[MOSS & MERIDIAN][Salesforce SDK Error] ${eventName}:`, err);
-    }
+    dispatchToSdk(sdk, eventName, sfEvent);
   } else {
-    pendingSdkQueue.push({ eventName, sfEvent });
-    ensureSdkWatcher();
+    pendingSdkQueue.push({ eventName, payload, customerIdentity });
   }
 
   // 4. Optional custom bridge callback
@@ -475,6 +548,7 @@ export function getPersonalizationDiagnostics() {
     analyticsConsent: hasAnalyticsConsent(),
     beaconUrl: getConfiguredBeaconUrl() || null,
     sdkDetected: Boolean(sdk),
+    sdkHasSendEvent: Boolean(sdk && typeof sdk.sendEvent === 'function'),
     queuedCount: pendingSdkQueue.length,
     capturedEvents: Array.isArray(window.mmDataLayer) ? [...window.mmDataLayer] : [],
   };
