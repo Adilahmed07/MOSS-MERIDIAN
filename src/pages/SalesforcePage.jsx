@@ -17,10 +17,13 @@ const RECOMMENDED_SITEMAP = `// ================================================
 (function () {
   // Resolve SalesforceInteractions in both Sitemap Sandbox and window global
   const SI =
-    typeof SalesforceInteractions !== "undefined"
-      ? SalesforceInteractions
-      : window.SalesforceInteractions ||
-        (window.getSalesforceInteractions ? window.getSalesforceInteractions() : null);
+    typeof DataCloudInteractions !== "undefined"
+      ? DataCloudInteractions
+      : typeof SalesforceInteractions !== "undefined"
+        ? SalesforceInteractions
+        : window.DataCloudInteractions ||
+          window.SalesforceInteractions ||
+          (window.getSalesforceInteractions ? window.getSalesforceInteractions() : null);
 
   if (!SI) {
     console.error("Salesforce Personalization SDK is not loaded.");
@@ -375,7 +378,7 @@ export default function SalesforcePage() {
               </dd>
             </div>
             <div>
-              <dt>Salesforce Web SDK (`window.SalesforceInteractions`)</dt>
+              <dt>Salesforce Web SDK (`DataCloudInteractions` / `SalesforceInteractions`)</dt>
               <dd>
                 <span className={`sf-pill ${diag?.sdkHasSendEvent ? 'sf-pill--ok' : 'sf-pill--warn'}`}>
                   {diag?.sdkHasSendEvent ? 'Loaded & Ready' : 'Not Detected on Page'}

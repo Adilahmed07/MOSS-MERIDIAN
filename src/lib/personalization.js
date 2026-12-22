@@ -79,6 +79,10 @@ export function isValidSalesforceBeaconUrl(rawUrl) {
 }
 
 export function getConfiguredBeaconUrl() {
+  if (typeof document !== 'undefined') {
+    const headBeacon = document.querySelector('script[src*="c360a.min.js"], script[src*="evergage.min.js"]');
+    if (headBeacon?.src) return headBeacon.src;
+  }
   const envUrl = import.meta.env.VITE_SALESFORCE_BEACON_URL?.trim();
   if (envUrl && isValidSalesforceBeaconUrl(envUrl)) {
     return envUrl;
@@ -114,7 +118,19 @@ export function saveCustomBeaconUrl(rawUrl) {
 
 function getSalesforceSdk() {
   if (typeof window === 'undefined') return null;
-  return window.SalesforceInteractions || window.Evergage || null;
+  return (
+    window.DataCloudInteractions ||
+    window.SalesforceInteractions ||
+    window.Evergage ||
+    null
+  );
+}
+
+function isHeadBeaconActive() {
+  if (typeof document === 'undefined') return false;
+  return Boolean(
+    document.querySelector('script[src*="cdn.c360a.salesforce.com/beacon/c360a/"]')
+  );
 }
 
 if (typeof window !== 'undefined' && typeof window.getSalesforceInteractions !== 'function') {
@@ -405,6 +421,12 @@ export function initSalesforceBeaconIfConsented() {
 
   startSdkWatcher();
 
+  // If the Data Cloud beacon is already included in index.html <head>, do not append a duplicate <script>.
+  if (isHeadBeaconActive()) {
+    flushPendingQueue();
+    return true;
+  }
+
   const beaconUrl = getConfiguredBeaconUrl();
   if (!beaconUrl) {
     flushPendingQueue();
@@ -513,12 +535,22 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
   // 2. Console statement for every tracked user interaction
   console.info(`[MOSS & MERIDIAN][Interaction] ${eventName}`, envelope);
 
-  // 3. Dispatch immediately to SalesforceInteractions / Evergage or queue until SDK appears
-  if (sdk && typeof sdk.sendEvent === 'function') {
-    syncSalesforceConsent(readConsentPreferences());
-    dispatchToSdk(sdk, eventName, sfEvent);
-  } else {
-    pendingSdkQueue.push({ eventName, payload, customerIdentity });
+  // 3. Dispatch to DataCloudInteractions / SalesforceInteractions
+  // When c360a.min.js is loaded in <head> with an embedded Sitemap, the Sitemap
+  // handles Page/Catalog/Cart/Purchase events via initSitemap + reinit; we still
+  // send Identity Sync and explicit diagnostic test events directly.
+  const embeddedSitemapHandlesEvent =
+    isHeadBeaconActive() &&
+    eventName !== SF_EVENTS.IDENTITY_SYNC &&
+    payload?.pageType !== 'diagnostics_test';
+
+  if (!embeddedSitemapHandlesEvent) {
+    if (sdk && typeof sdk.sendEvent === 'function') {
+      syncSalesforceConsent(readConsentPreferences());
+      dispatchToSdk(sdk, eventName, sfEvent);
+    } else {
+      pendingSdkQueue.push({ eventName, payload, customerIdentity });
+    }
   }
 
   // 4. Optional custom bridge callback
