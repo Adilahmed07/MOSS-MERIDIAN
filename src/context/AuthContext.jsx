@@ -6,30 +6,28 @@ import {
   localSignUp,
   localUpdateProfile,
 } from '../lib/localStore';
-import {
-  clearPersonalizationIdentity,
-  SF_EVENTS,
-  trackPersonalizationEvent,
-} from '../lib/personalization';
+import { clearPersonalizationIdentity, splitFullName } from '../lib/personalization';
 
 const AuthContext = createContext(null);
+
+function dispatchCustomerEvent(eventName, authedUser) {
+  if (typeof window === 'undefined' || !authedUser?.email) return;
+  const { firstName, lastName } = splitFullName(authedUser.user_metadata?.full_name || '');
+  window.dispatchEvent(
+    new CustomEvent(eventName, {
+      detail: {
+        firstName,
+        lastName,
+        email: authedUser.email,
+        phoneNumber: authedUser.user_metadata?.phone_number || '',
+      },
+    })
+  );
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-
-  const emitIdentity = useCallback((authedUser, source) => {
-    if (!authedUser) return;
-    trackPersonalizationEvent(
-      SF_EVENTS.IDENTITY_SYNC,
-      { source },
-      {
-        id: authedUser.id,
-        email: authedUser.email,
-        fullName: authedUser.user_metadata?.full_name,
-      }
-    );
-  }, []);
 
   useEffect(() => {
     const localUser = getLocalSessionUser();
@@ -37,37 +35,31 @@ export function AuthProvider({ children }) {
     setLoading(false);
   }, []);
 
-  const signUp = useCallback(
-    async ({ fullName, email, password }) => {
-      try {
-        const result = await localSignUp({ fullName, email, password });
-        if (!result.error && result.data?.user) {
-          setUser(result.data.user);
-          emitIdentity(result.data.user, 'local_register');
-        }
-        return result;
-      } catch (err) {
-        return { data: null, error: err };
+  const signUp = useCallback(async ({ fullName, email, phoneNumber, password }) => {
+    try {
+      const result = await localSignUp({ fullName, email, phoneNumber, password });
+      if (!result.error && result.data?.user) {
+        setUser(result.data.user);
+        dispatchCustomerEvent('mm:registration-success', result.data.user);
       }
-    },
-    [emitIdentity]
-  );
+      return result;
+    } catch (err) {
+      return { data: null, error: err };
+    }
+  }, []);
 
-  const signIn = useCallback(
-    async ({ email, password }) => {
-      try {
-        const result = await localSignIn({ email, password });
-        if (!result.error && result.data?.user) {
-          setUser(result.data.user);
-          emitIdentity(result.data.user, 'local_login');
-        }
-        return result;
-      } catch (err) {
-        return { data: null, error: err };
+  const signIn = useCallback(async ({ email, password }) => {
+    try {
+      const result = await localSignIn({ email, password });
+      if (!result.error && result.data?.user) {
+        setUser(result.data.user);
+        dispatchCustomerEvent('mm:login-success', result.data.user);
       }
-    },
-    [emitIdentity]
-  );
+      return result;
+    } catch (err) {
+      return { data: null, error: err };
+    }
+  }, []);
 
   const signOut = useCallback(async () => {
     clearPersonalizationIdentity();
@@ -86,13 +78,14 @@ export function AuthProvider({ children }) {
   }, []);
 
   const updateProfile = useCallback(
-    async ({ fullName }) => {
+    async ({ fullName, phoneNumber }) => {
       if (!user?.id) {
         return { error: new Error('Not signed in.') };
       }
-      const res = localUpdateProfile({ userId: user.id, fullName });
+      const res = localUpdateProfile({ userId: user.id, fullName, phoneNumber });
       if (!res.error && res.data?.user) {
         setUser(res.data.user);
+        dispatchCustomerEvent('mm:profile-updated', res.data.user);
       }
       return res;
     },

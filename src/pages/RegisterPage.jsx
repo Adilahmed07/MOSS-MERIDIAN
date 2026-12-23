@@ -10,6 +10,7 @@ export default function RegisterPage() {
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
@@ -43,6 +44,12 @@ export default function RegisterPage() {
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       next.email = 'Please enter a valid email address.';
     }
+    const cleanPhone = phoneNumber.trim();
+    if (!cleanPhone) {
+      next.phoneNumber = 'Please enter your phone number for order & SMS updates.';
+    } else if (!/^[+\d\s()-]{8,16}$/.test(cleanPhone)) {
+      next.phoneNumber = 'Please enter a valid phone number (e.g. +91 98765 43210).';
+    }
     if (!passwordRules.minLength || !passwordRules.hasLetter || !passwordRules.hasNumber) {
       next.password = 'Password must be at least 8 characters and include both letters and numbers.';
     }
@@ -63,7 +70,7 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      const { data, error } = await signUp({ fullName, email, password });
+      const { data, error } = await signUp({ fullName, email, phoneNumber, password });
       if (error) {
         setFeedback({ type: 'error', text: error.message });
         return;
@@ -144,6 +151,22 @@ export default function RegisterPage() {
                 placeholder="you@example.com"
               />
               {errors.email && <span className="field__error">{errors.email}</span>}
+            </div>
+
+            <div className="field">
+              <label htmlFor="reg-phone" className="field__label">
+                Phone Number
+              </label>
+              <input
+                id="reg-phone"
+                type="tel"
+                autoComplete="tel"
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value)}
+                className={`field__input ${errors.phoneNumber ? 'field__input--error' : ''}`}
+                placeholder="+91 98765 43210"
+              />
+              {errors.phoneNumber && <span className="field__error">{errors.phoneNumber}</span>}
             </div>
 
             <div className="field">

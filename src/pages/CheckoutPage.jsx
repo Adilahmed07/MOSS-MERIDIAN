@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { formatINR } from '../lib/format';
-import { SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
+import { SF_EVENTS, splitFullName, trackPersonalizationEvent } from '../lib/personalization';
 import './CheckoutPage.css';
 
 const DEMO_PAYMENT_METHODS = [
@@ -31,7 +31,7 @@ export default function CheckoutPage() {
 
   const [fullName, setFullName] = useState(user?.user_metadata?.full_name || '');
   const [email, setEmail] = useState(user?.email || '');
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(user?.user_metadata?.phone_number || '');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [pincode, setPincode] = useState('');
@@ -124,6 +124,19 @@ export default function CheckoutPage() {
     if (user?.id) {
       recordDemoOrder(orderRecord);
     }
+
+    // Dispatch real-time buyer identity, email & phone for Data Cloud / MCN activation
+    const { firstName, lastName } = splitFullName(fullName.trim());
+    window.dispatchEvent(
+      new CustomEvent('mm:checkout-customer', {
+        detail: {
+          firstName,
+          lastName,
+          email: email.trim().toLowerCase(),
+          phoneNumber: phone.trim(),
+        },
+      })
+    );
 
     clearCart();
     navigate('/order-success', { state: { order: orderRecord }, replace: true });

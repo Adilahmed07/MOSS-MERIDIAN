@@ -94,6 +94,7 @@ function toUserShape(record) {
     email_confirmed_at: record.createdAt,
     user_metadata: {
       full_name: record.fullName,
+      phone_number: record.phoneNumber || '',
     },
   };
 }
@@ -115,6 +116,7 @@ function saveLocalSession(record) {
     id: record.id,
     email: record.email,
     fullName: record.fullName,
+    phoneNumber: record.phoneNumber || '',
     createdAt: record.createdAt,
     signedInAt: new Date().toISOString(),
   };
@@ -130,9 +132,10 @@ export function clearLocalSession() {
   }
 }
 
-export async function localSignUp({ fullName, email, password }) {
+export async function localSignUp({ fullName, email, phoneNumber = '', password }) {
   const cleanEmail = email.trim().toLowerCase();
   const cleanName = fullName.trim();
+  const cleanPhone = phoneNumber.trim();
   const users = readUsers();
 
   if (users.some((u) => u.email === cleanEmail)) {
@@ -149,6 +152,7 @@ export async function localSignUp({ fullName, email, password }) {
     id: generateUserId(),
     fullName: cleanName,
     email: cleanEmail,
+    phoneNumber: cleanPhone,
     salt,
     iterations: PBKDF2_ITERATIONS,
     passwordHash,
@@ -195,14 +199,19 @@ export async function localSignIn({ email, password }) {
   };
 }
 
-export function localUpdateProfile({ userId, fullName }) {
+export function localUpdateProfile({ userId, fullName, phoneNumber }) {
   const cleanName = fullName.trim();
+  const cleanPhone = typeof phoneNumber === 'string' ? phoneNumber.trim() : undefined;
   const users = readUsers();
   let updatedRecord = null;
 
   const nextUsers = users.map((u) => {
     if (u.id === userId) {
-      updatedRecord = { ...u, fullName: cleanName };
+      updatedRecord = {
+        ...u,
+        fullName: cleanName,
+        ...(cleanPhone !== undefined ? { phoneNumber: cleanPhone } : {}),
+      };
       return updatedRecord;
     }
     return u;

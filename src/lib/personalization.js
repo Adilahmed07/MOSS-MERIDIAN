@@ -363,15 +363,142 @@ function flushPendingQueue() {
 
   while (pendingSdkQueue.length > 0) {
     const item = pendingSdkQueue.shift();
-    const freshPayload = toSalesforcePayload(
-      item.eventName,
-      item.payload,
-      item.customerIdentity,
-      sdk
-    );
-    dispatchToSdk(sdk, item.eventName, freshPayload);
+    const payloadToSend = item.rawSfEvent
+      ? item.rawSfEvent
+      : toSalesforcePayload(item.eventName, item.payload, item.customerIdentity, sdk);
+    dispatchToSdk(sdk, item.eventName, payloadToSend);
   }
   return true;
+}
+
+export function splitFullName(fullName = '') {
+  const cleaned = String(fullName || '').trim();
+  if (!cleaned) return { firstName: '', lastName: '' };
+  const parts = cleaned.split(/\s+/);
+  return {
+    firstName: parts[0] || '',
+    lastName: parts.slice(1).join(' ') || '',
+  };
+}
+
+export function normalizePhoneE164(rawPhone = '') {
+  const trimmed = String(rawPhone || '').trim();
+  if (!trimmed) return '';
+  const digitsOnly = trimmed.replace(/[^\d+]/g, '');
+  if (!digitsOnly) return '';
+  if (digitsOnly.startsWith('+')) return digitsOnly;
+  if (digitsOnly.length === 10) return `+91${digitsOnly}`;
+  return `+${digitsOnly}`;
+}
+
+/**
+ * Sends Data Cloud profile events (`identity`, `contactPointEmail`, `contactPointPhone`)
+ * for real-time MCN Email & SMS activation when Analytics consent is active.
+ */
+export function sendCustomerToSalesforce(customer, eventName = 'profile') {
+  if (typeof window === 'undefined') return false;
+  if (!hasAnalyticsConsent()) {
+    console.warn(
+      `[MOSS & MERIDIAN][Customer Profile Paused] "${eventName}" skipped until Analytics consent is granted.`
+    );
+    return false;
+  }
+
+  if (!customer || !customer.email) {
+    console.error('[MOSS & MERIDIAN] Customer email is required for Salesforce profile sync.');
+    return false;
+  }
+
+  startSdkWatcher();
+
+  const sdk = getSalesforceSdk();
+  const normalizedPhone = normalizePhoneE164(customer.phoneNumber || customer.phone || '');
+  const identityEvent = {
+    user: {
+      attributes: {
+        eventType: 'identity',
+        firstName: customer.firstName || '',
+        lastName: customer.lastName || '',
+        email: customer.email,
+        isAnonymous: 0,
+      },
+    },
+  };
+  const emailEvent = {
+    user: {
+      attributes: {
+        eventType: 'contactPointEmail',
+        email: customer.email,
+      },
+    },
+  };
+  const phoneEvent = normalizedPhone
+    ? {
+        user: {
+          attributes: {
+            eventType: 'contactPointPhone',
+            phoneNumber: normalizedPhone,
+          },
+        },
+      }
+    : null;
+
+  const eventsToSend = [
+    { name: `identity (${eventName})`, rawSfEvent: identityEvent },
+    { name: `contactPointEmail (${eventName})`, rawSfEvent: emailEvent },
+    ...(phoneEvent ? [{ name: `contactPointPhone (${eventName})`, rawSfEvent: phoneEvent }] : []),
+  ];
+
+  window.mmDataLayer = window.mmDataLayer || [];
+  eventsToSend.forEach((entry) => {
+    const envelope = {
+      event: entry.name,
+      timestamp: new Date().toISOString(),
+      salesforcePayload: entry.rawSfEvent,
+    };
+    window.mmDataLayer.push(envelope);
+    window.dispatchEvent(new CustomEvent('mm:interaction', { detail: envelope }));
+  });
+
+  if (sdk && typeof sdk.sendEvent === 'function') {
+    syncSalesforceConsent(readConsentPreferences());
+    eventsToSend.forEach((entry) => {
+      dispatchToSdk(sdk, entry.name, entry.rawSfEvent);
+    });
+  } else {
+    eventsToSend.forEach((entry) => {
+      pendingSdkQueue.push({ eventName: entry.name, rawSfEvent: entry.rawSfEvent });
+    });
+  }
+
+  console.info('[MOSS & MERIDIAN][Customer Profile Sent]', eventName, {
+    firstName: customer.firstName || '',
+    lastName: customer.lastName || '',
+    email: customer.email,
+    phoneNumber: normalizedPhone || null,
+  });
+
+  return true;
+}
+
+if (typeof window !== 'undefined' && !window.__MM_PROFILE_LISTENERS_ATTACHED__) {
+  window.__MM_PROFILE_LISTENERS_ATTACHED__ = true;
+
+  window.addEventListener('mm:login-success', (event) => {
+    sendCustomerToSalesforce(event.detail, 'login');
+  });
+
+  window.addEventListener('mm:registration-success', (event) => {
+    sendCustomerToSalesforce(event.detail, 'registration');
+  });
+
+  window.addEventListener('mm:checkout-customer', (event) => {
+    sendCustomerToSalesforce(event.detail, 'checkout');
+  });
+
+  window.addEventListener('mm:profile-updated', (event) => {
+    sendCustomerToSalesforce(event.detail, 'profile_update');
+  });
 }
 
 /**

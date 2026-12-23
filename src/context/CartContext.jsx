@@ -1,6 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { calculateDeliveryFee } from '../lib/format';
-import { SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
+import {
+  SF_EVENTS,
+  sendCustomerToSalesforce,
+  splitFullName,
+  trackPersonalizationEvent,
+} from '../lib/personalization';
 import { useAuth } from './AuthContext';
 
 const CART_STORAGE_KEY = 'mm_cart_items_v1';
@@ -85,9 +90,22 @@ export function CartProvider({ children }) {
         customerIdentity
       );
 
+      if (user?.email) {
+        const { firstName, lastName } = splitFullName(user.user_metadata?.full_name || '');
+        sendCustomerToSalesforce(
+          {
+            firstName,
+            lastName,
+            email: user.email,
+            phoneNumber: user.user_metadata?.phone_number || '',
+          },
+          'add_to_cart'
+        );
+      }
+
       showToast(`${product.name} added to your bag`);
     },
-    [customerIdentity, showToast]
+    [customerIdentity, showToast, user]
   );
 
   const updateQuantity = useCallback((productId, nextQty) => {

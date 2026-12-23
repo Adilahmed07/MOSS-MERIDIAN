@@ -13,8 +13,10 @@ export default function AccountPage() {
   const navigate = useNavigate();
 
   const currentName = user?.user_metadata?.full_name || '';
+  const currentPhone = user?.user_metadata?.phone_number || '';
   const [editing, setEditing] = useState(false);
   const [fullName, setFullName] = useState(currentName);
+  const [phoneNumber, setPhoneNumber] = useState(currentPhone);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(null);
 
@@ -27,13 +29,17 @@ export default function AccountPage() {
       setNotice({ type: 'error', text: 'Name must be at least 2 characters.' });
       return;
     }
+    if (phoneNumber.trim() && !/^[+\d\s()-]{8,16}$/.test(phoneNumber.trim())) {
+      setNotice({ type: 'error', text: 'Please enter a valid phone number.' });
+      return;
+    }
     setSaving(true);
     try {
-      const { error } = await updateProfile({ fullName });
+      const { error } = await updateProfile({ fullName, phoneNumber });
       if (error) {
         setNotice({ type: 'error', text: error.message });
       } else {
-        setNotice({ type: 'success', text: 'Your profile name has been updated.' });
+        setNotice({ type: 'success', text: 'Your profile details have been updated.' });
         setEditing(false);
       }
     } finally {
@@ -80,6 +86,7 @@ export default function AccountPage() {
                 className="text-link"
                 onClick={() => {
                   setFullName(currentName);
+                  setPhoneNumber(currentPhone);
                   setEditing(true);
                   setNotice(null);
                 }}
@@ -114,6 +121,19 @@ export default function AccountPage() {
                   className="field__input"
                 />
               </div>
+              <div className="field">
+                <label htmlFor="acc-phone" className="field__label">
+                  Phone Number
+                </label>
+                <input
+                  id="acc-phone"
+                  type="tel"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  className="field__input"
+                  placeholder="+91 98765 43210"
+                />
+              </div>
               <div className="account-edit-actions">
                 <button type="submit" className="btn btn--primary btn--sm" disabled={saving}>
                   {saving ? 'Saving...' : 'Save Changes'}
@@ -136,6 +156,10 @@ export default function AccountPage() {
               <div>
                 <dt>Registered Email</dt>
                 <dd>{user?.email}</dd>
+              </div>
+              <div>
+                <dt>Phone Number</dt>
+                <dd>{currentPhone || 'Not provided'}</dd>
               </div>
               <div>
                 <dt>Member Since</dt>
