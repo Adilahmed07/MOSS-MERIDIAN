@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { calculateDeliveryFee } from '../lib/format';
 import {
   SF_EVENTS,
@@ -28,6 +28,7 @@ export function CartProvider({ children }) {
   const { user } = useAuth();
   const [items, setItems] = useState(() => readStoredCart());
   const [toastMessage, setToastMessage] = useState(null);
+  const lastCartProfileSigRef = useRef('');
 
   useEffect(() => {
     try {
@@ -91,16 +92,23 @@ export function CartProvider({ children }) {
       );
 
       if (user?.email) {
-        const { firstName, lastName } = splitFullName(user.user_metadata?.full_name || '');
-        sendCustomerToSalesforce(
-          {
-            firstName,
-            lastName,
-            email: user.email,
-            phoneNumber: user.user_metadata?.phone_number || '',
-          },
-          'add_to_cart'
-        );
+        const phone = user.user_metadata?.phone_number || '';
+        const sig = `${user.email}|${phone}|${user.user_metadata?.full_name || ''}`;
+        if (sig !== lastCartProfileSigRef.current) {
+          const { firstName, lastName } = splitFullName(user.user_metadata?.full_name || '');
+          const synced = sendCustomerToSalesforce(
+            {
+              firstName,
+              lastName,
+              email: user.email,
+              phoneNumber: phone,
+            },
+            'add_to_cart'
+          );
+          if (synced) {
+            lastCartProfileSigRef.current = sig;
+          }
+        }
       }
 
       showToast(`${product.name} added to your bag`);

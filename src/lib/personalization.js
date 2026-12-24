@@ -392,10 +392,10 @@ export function normalizePhoneE164(rawPhone = '') {
 }
 
 /**
- * Sends Data Cloud profile events (`identity`, `contactPointEmail`, `contactPointPhone`)
+ * Sends Data Cloud engagement + profile events (`identity`, `contactPointEmail`, `contactPointPhone`)
  * for real-time MCN Email & SMS activation when Analytics consent is active.
  */
-export function sendCustomerToSalesforce(customer, eventName = 'profile') {
+export function sendCustomerToSalesforce(customer, eventName = 'registration') {
   if (typeof window === 'undefined') return false;
   if (!hasAnalyticsConsent()) {
     console.warn(
@@ -404,16 +404,38 @@ export function sendCustomerToSalesforce(customer, eventName = 'profile') {
     return false;
   }
 
+  if (typeof window.getSalesforceInteractions !== 'function') {
+    console.error('Salesforce Interactions SDK not available');
+    return false;
+  }
+
   if (!customer || !customer.email) {
-    console.error('[MOSS & MERIDIAN] Customer email is required for Salesforce profile sync.');
+    console.error('Customer email is missing');
     return false;
   }
 
   startSdkWatcher();
 
-  const sdk = getSalesforceSdk();
+  const sdk = window.getSalesforceInteractions() || getSalesforceSdk();
   const normalizedPhone = normalizePhoneE164(customer.phoneNumber || customer.phone || '');
+
+  const interactionName =
+    eventName === 'registration'
+      ? 'customer-registration'
+      : eventName === 'login'
+        ? 'customer-login'
+        : eventName === 'checkout'
+          ? 'customer-checkout'
+          : eventName === 'add_to_cart'
+            ? 'customer-cart-identity'
+            : 'customer-profile-update';
+
+  // 1. Send a Website Engagement event AND identify the customer.
   const identityEvent = {
+    interaction: {
+      name: interactionName,
+      eventType: 'userEngagement',
+    },
     user: {
       attributes: {
         eventType: 'identity',
@@ -424,6 +446,8 @@ export function sendCustomerToSalesforce(customer, eventName = 'profile') {
       },
     },
   };
+
+  // 2. Send the customer's email to the Contact Point Email stream.
   const emailEvent = {
     user: {
       attributes: {
@@ -432,6 +456,8 @@ export function sendCustomerToSalesforce(customer, eventName = 'profile') {
       },
     },
   };
+
+  // 3. Send phone only when provided.
   const phoneEvent = normalizedPhone
     ? {
         user: {
@@ -444,7 +470,7 @@ export function sendCustomerToSalesforce(customer, eventName = 'profile') {
     : null;
 
   const eventsToSend = [
-    { name: `identity (${eventName})`, rawSfEvent: identityEvent },
+    { name: `${interactionName} + identity`, rawSfEvent: identityEvent },
     { name: `contactPointEmail (${eventName})`, rawSfEvent: emailEvent },
     ...(phoneEvent ? [{ name: `contactPointPhone (${eventName})`, rawSfEvent: phoneEvent }] : []),
   ];
@@ -471,7 +497,8 @@ export function sendCustomerToSalesforce(customer, eventName = 'profile') {
     });
   }
 
-  console.info('[MOSS & MERIDIAN][Customer Profile Sent]', eventName, {
+  console.log('Registration/login events sent to Salesforce:', eventName, {
+    interactionName,
     firstName: customer.firstName || '',
     lastName: customer.lastName || '',
     email: customer.email,
@@ -479,6 +506,10 @@ export function sendCustomerToSalesforce(customer, eventName = 'profile') {
   });
 
   return true;
+}
+
+if (typeof window !== 'undefined') {
+  window.sendCustomerToSalesforce = sendCustomerToSalesforce;
 }
 
 if (typeof window !== 'undefined' && !window.__MM_PROFILE_LISTENERS_ATTACHED__) {

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import {
   clearLocalSession,
   getLocalSessionUser,
@@ -7,6 +7,7 @@ import {
   localUpdateProfile,
 } from '../lib/localStore';
 import { clearPersonalizationIdentity, splitFullName } from '../lib/personalization';
+import { useConsent } from './ConsentContext';
 
 const AuthContext = createContext(null);
 
@@ -26,14 +27,23 @@ function dispatchCustomerEvent(eventName, authedUser) {
 }
 
 export function AuthProvider({ children }) {
+  const { analyticsAllowed } = useConsent();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const prevAnalyticsRef = useRef(analyticsAllowed);
 
   useEffect(() => {
     const localUser = getLocalSessionUser();
     setUser(localUser);
     setLoading(false);
   }, []);
+
+  useEffect(() => {
+    if (!prevAnalyticsRef.current && analyticsAllowed && user?.email) {
+      dispatchCustomerEvent('mm:login-success', user);
+    }
+    prevAnalyticsRef.current = analyticsAllowed;
+  }, [analyticsAllowed, user]);
 
   const signUp = useCallback(async ({ fullName, email, phoneNumber, password }) => {
     try {
