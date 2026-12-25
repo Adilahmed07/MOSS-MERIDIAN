@@ -91,17 +91,21 @@ export function CartProvider({ children }) {
         customerIdentity
       );
 
-      if (user?.email) {
+      if (user?.id && user?.email && window.__MM_IDENTITY_SYNCED_ID__ !== user.id) {
         const phone = user.user_metadata?.phone_number || '';
-        const sig = `${user.email}|${phone}|${user.user_metadata?.full_name || ''}`;
+        const fullName = user.user_metadata?.full_name || '';
+        const sig = `${user.id}|${user.email}|${phone}|${fullName}`;
         if (sig !== lastCartProfileSigRef.current) {
-          const { firstName, lastName } = splitFullName(user.user_metadata?.full_name || '');
+          const { firstName, lastName } = splitFullName(fullName);
           const synced = sendCustomerToSalesforce(
             {
+              customerId: user.id,
               firstName,
               lastName,
+              fullName,
               email: user.email,
               phoneNumber: phone,
+              source: 'cart_session_sync',
             },
             'add_to_cart'
           );

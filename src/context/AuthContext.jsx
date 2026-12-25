@@ -11,16 +11,20 @@ import { useConsent } from './ConsentContext';
 
 const AuthContext = createContext(null);
 
-function dispatchCustomerEvent(eventName, authedUser) {
-  if (typeof window === 'undefined' || !authedUser?.email) return;
-  const { firstName, lastName } = splitFullName(authedUser.user_metadata?.full_name || '');
+function dispatchCustomerEvent(eventName, authedUser, source) {
+  if (typeof window === 'undefined' || !authedUser?.id || !authedUser?.email) return;
+  const fullName = authedUser.user_metadata?.full_name || '';
+  const { firstName, lastName } = splitFullName(fullName);
   window.dispatchEvent(
     new CustomEvent(eventName, {
       detail: {
+        customerId: authedUser.id,
+        email: authedUser.email,
         firstName,
         lastName,
-        email: authedUser.email,
+        fullName,
         phoneNumber: authedUser.user_metadata?.phone_number || '',
+        source,
       },
     })
   );
@@ -39,8 +43,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (!prevAnalyticsRef.current && analyticsAllowed && user?.email) {
-      dispatchCustomerEvent('mm:login-success', user);
+    if (!prevAnalyticsRef.current && analyticsAllowed && user?.id && user?.email) {
+      dispatchCustomerEvent('mm:login-success', user, 'local_login');
     }
     prevAnalyticsRef.current = analyticsAllowed;
   }, [analyticsAllowed, user]);
@@ -50,7 +54,7 @@ export function AuthProvider({ children }) {
       const result = await localSignUp({ fullName, email, phoneNumber, password });
       if (!result.error && result.data?.user) {
         setUser(result.data.user);
-        dispatchCustomerEvent('mm:registration-success', result.data.user);
+        dispatchCustomerEvent('mm:registration-success', result.data.user, 'local_register');
       }
       return result;
     } catch (err) {
@@ -63,7 +67,7 @@ export function AuthProvider({ children }) {
       const result = await localSignIn({ email, password });
       if (!result.error && result.data?.user) {
         setUser(result.data.user);
-        dispatchCustomerEvent('mm:login-success', result.data.user);
+        dispatchCustomerEvent('mm:login-success', result.data.user, 'local_login');
       }
       return result;
     } catch (err) {
@@ -95,7 +99,7 @@ export function AuthProvider({ children }) {
       const res = localUpdateProfile({ userId: user.id, fullName, phoneNumber });
       if (!res.error && res.data?.user) {
         setUser(res.data.user);
-        dispatchCustomerEvent('mm:profile-updated', res.data.user);
+        dispatchCustomerEvent('mm:profile-updated', res.data.user, 'local_profile_update');
       }
       return res;
     },

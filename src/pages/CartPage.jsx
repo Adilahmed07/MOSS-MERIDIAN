@@ -69,6 +69,7 @@ export default function CartPage() {
                   className="cart-item"
                   data-sf-product-id={item.id}
                   data-sf-product-name={item.name}
+                  data-sf-category={item.category}
                   data-sf-price={item.price}
                 >
                   <Link to={`/product/${item.id}`} className="cart-item__media media-frame">

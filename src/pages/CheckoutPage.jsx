@@ -126,14 +126,18 @@ export default function CheckoutPage() {
     }
 
     // Dispatch real-time buyer identity, email & phone for Data Cloud / MCN activation
-    const { firstName, lastName } = splitFullName(fullName.trim());
+    const cleanFullName = fullName.trim();
+    const { firstName, lastName } = splitFullName(cleanFullName);
     window.dispatchEvent(
       new CustomEvent('mm:checkout-customer', {
         detail: {
+          ...(user?.id ? { customerId: user.id } : {}),
           firstName,
           lastName,
+          fullName: cleanFullName,
           email: email.trim().toLowerCase(),
           phoneNumber: phone.trim(),
+          source: 'checkout',
         },
       })
     );

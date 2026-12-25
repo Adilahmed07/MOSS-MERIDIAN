@@ -116,7 +116,7 @@ export function saveCustomBeaconUrl(rawUrl) {
   return { ok: true, url: trimmed };
 }
 
-function getSalesforceSdk() {
+function resolveRawSalesforceSdk() {
   if (typeof window === 'undefined') return null;
   return (
     window.DataCloudInteractions ||
@@ -124,6 +124,14 @@ function getSalesforceSdk() {
     window.Evergage ||
     null
   );
+}
+
+function getSalesforceSdk() {
+  if (typeof window === 'undefined') return null;
+  if (typeof window.getSalesforceInteractions === 'function') {
+    return window.getSalesforceInteractions() || resolveRawSalesforceSdk();
+  }
+  return resolveRawSalesforceSdk();
 }
 
 function isHeadBeaconActive() {
@@ -134,7 +142,7 @@ function isHeadBeaconActive() {
 }
 
 if (typeof window !== 'undefined' && typeof window.getSalesforceInteractions !== 'function') {
-  window.getSalesforceInteractions = () => getSalesforceSdk();
+  window.getSalesforceInteractions = () => resolveRawSalesforceSdk();
 }
 
 /**
@@ -337,13 +345,10 @@ function toSalesforcePayload(eventName, payload, customerIdentity, sdk = null) {
 function dispatchToSdk(sdk, eventName, sfEvent) {
   try {
     sdk.sendEvent(sfEvent);
-    console.info(
-      `[MOSS & MERIDIAN][Salesforce SDK -> sendEvent] ${eventName}`,
-      sfEvent
-    );
+    console.info(`[MOSS & MERIDIAN][Salesforce SDK -> sendEvent] ${eventName}`);
     return true;
   } catch (err) {
-    console.warn(`[MOSS & MERIDIAN][Salesforce SDK Error] ${eventName}:`, err);
+    console.warn(`[MOSS & MERIDIAN][Salesforce SDK Error] ${eventName}:`, err?.message || err);
     return false;
   }
 }
@@ -393,7 +398,7 @@ export function normalizePhoneE164(rawPhone = '') {
 
 /**
  * Sends Data Cloud engagement + profile events (`identity`, `contactPointEmail`, `contactPointPhone`)
- * for real-time MCN Email & SMS activation when Analytics consent is active.
+ * using the local `mm_...` customerId as the external website identifier.
  */
 export function sendCustomerToSalesforce(customer, eventName = 'registration') {
   if (typeof window === 'undefined') return false;
@@ -416,31 +421,45 @@ export function sendCustomerToSalesforce(customer, eventName = 'registration') {
 
   startSdkWatcher();
 
-  const sdk = window.getSalesforceInteractions() || getSalesforceSdk();
+  const sdk = getSalesforceSdk();
   const normalizedPhone = normalizePhoneE164(customer.phoneNumber || customer.phone || '');
+  const externalCustomerId = customer.customerId || customer.id || undefined;
+  const fullName =
+    customer.fullName ||
+    [customer.firstName, customer.lastName].filter(Boolean).join(' ').trim();
 
   const interactionName =
     eventName === 'registration'
-      ? 'customer-registration'
+      ? 'Registration Successful'
       : eventName === 'login'
-        ? 'customer-login'
+        ? 'Login Successful'
         : eventName === 'checkout'
-          ? 'customer-checkout'
+          ? 'Checkout Customer Identified'
           : eventName === 'add_to_cart'
-            ? 'customer-cart-identity'
-            : 'customer-profile-update';
+            ? 'Cart Customer Identified'
+            : 'Profile Updated';
 
-  // 1. Send a Website Engagement event AND identify the customer.
+  // 1. Send Website Engagement event AND identify the customer using the local mm_... ID.
   const identityEvent = {
     interaction: {
       name: interactionName,
       eventType: 'userEngagement',
     },
     user: {
+      ...(externalCustomerId
+        ? {
+            identities: {
+              customerId: externalCustomerId,
+              emailAddress: customer.email,
+            },
+          }
+        : {}),
       attributes: {
         eventType: 'identity',
+        ...(externalCustomerId ? { customerId: externalCustomerId } : {}),
         firstName: customer.firstName || '',
         lastName: customer.lastName || '',
+        ...(fullName ? { fullName } : {}),
         email: customer.email,
         isAnonymous: 0,
       },
@@ -497,12 +516,16 @@ export function sendCustomerToSalesforce(customer, eventName = 'registration') {
     });
   }
 
-  console.log('Registration/login events sent to Salesforce:', eventName, {
+  if (externalCustomerId) {
+    window.__MM_IDENTITY_SYNCED_ID__ = externalCustomerId;
+  }
+
+  // Log only non-sensitive metadata (never passwords, emails, or phone numbers).
+  console.info('[MOSS & MERIDIAN][Identity Sync]', {
+    eventName,
     interactionName,
-    firstName: customer.firstName || '',
-    lastName: customer.lastName || '',
-    email: customer.email,
-    phoneNumber: normalizedPhone || null,
+    customerId: externalCustomerId || null,
+    source: customer.source || eventName,
   });
 
   return true;
@@ -606,25 +629,7 @@ export function initSalesforceBeaconIfConsented() {
   script.async = true;
   script.onload = () => {
     console.info('[MOSS & MERIDIAN][Salesforce Beacon] Loaded', beaconUrl);
-    const sdk = getSalesforceSdk();
-    if (sdk && typeof sdk.init === 'function') {
-      try {
-        const prefs = readConsentPreferences();
-        sdk.init({
-          consents: [
-            {
-              provider: 'MossAndMeridian',
-              purpose: sdk.ConsentPurpose?.Tracking || 'Tracking',
-              status: prefs?.analytics
-                ? sdk.ConsentStatus?.OptIn || 'Opt In'
-                : sdk.ConsentStatus?.OptOut || 'Opt Out',
-            },
-          ],
-        });
-      } catch {
-        // Ignore if beacon already auto-initialized
-      }
-    }
+    syncSalesforceConsent(readConsentPreferences());
     flushPendingQueue();
   };
   script.onerror = () => {
@@ -690,8 +695,15 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
   window.mmDataLayer.push(envelope);
   window.dispatchEvent(new CustomEvent('mm:interaction', { detail: envelope }));
 
-  // 2. Console statement for every tracked user interaction
-  console.info(`[MOSS & MERIDIAN][Interaction] ${eventName}`, envelope);
+  // 2. Console statement for every tracked user interaction (non-sensitive summary)
+  console.info(`[MOSS & MERIDIAN][Interaction] ${eventName}`, {
+    event: eventName,
+    timestamp: envelope.timestamp,
+    currency: envelope.currency,
+    productId: payload?.productId || undefined,
+    orderNumber: payload?.orderNumber || undefined,
+    customerId: customerIdentity?.id || undefined,
+  });
 
   // 3. Dispatch to DataCloudInteractions / SalesforceInteractions
   // When c360a.min.js is loaded in <head> with an embedded Sitemap, the Sitemap
@@ -721,6 +733,7 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
 
 export function clearPersonalizationIdentity() {
   if (typeof window === 'undefined') return;
+  delete window.__MM_IDENTITY_SYNCED_ID__;
   console.info('[MOSS & MERIDIAN][Interaction] Identity Cleared');
   const sdk = getSalesforceSdk();
   if (sdk && typeof sdk.reinit === 'function') {
