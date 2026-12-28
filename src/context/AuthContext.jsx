@@ -6,35 +6,58 @@ import {
   localSignUp,
   localUpdateProfile,
 } from '../lib/localStore';
-import { clearPersonalizationIdentity, splitFullName } from '../lib/personalization';
+import { clearPersonalizationIdentity, SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
 import { useConsent } from './ConsentContext';
 
 const AuthContext = createContext(null);
-
-function dispatchCustomerEvent(eventName, authedUser, source) {
-  if (typeof window === 'undefined' || !authedUser?.id || !authedUser?.email) return;
-  const fullName = authedUser.user_metadata?.full_name || '';
-  const { firstName, lastName } = splitFullName(fullName);
-  window.dispatchEvent(
-    new CustomEvent(eventName, {
-      detail: {
-        customerId: authedUser.id,
-        email: authedUser.email,
-        firstName,
-        lastName,
-        fullName,
-        phoneNumber: authedUser.user_metadata?.phone_number || '',
-        source,
-      },
-    })
-  );
-}
 
 export function AuthProvider({ children }) {
   const { analyticsAllowed } = useConsent();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const prevAnalyticsRef = useRef(analyticsAllowed);
+
+  const emitIdentity = useCallback((authedUser, source) => {
+    if (typeof window === 'undefined' || !authedUser) return;
+
+    const fullName = authedUser.user_metadata?.full_name || '';
+
+    const nameParts = fullName.trim().split(/\s+/);
+    const firstName = nameParts.shift() || '';
+    const lastName = nameParts.join(' ');
+
+    const detail = {
+      customerId: authedUser.id,
+      id: authedUser.id,
+      email: authedUser.email,
+      firstName,
+      lastName,
+      fullName,
+      phoneNumber: authedUser.user_metadata?.phone_number || '',
+      source,
+    };
+
+    // Keep the existing customer identity synchronization.
+    trackPersonalizationEvent(
+      SF_EVENTS.IDENTITY_SYNC,
+      { source },
+      {
+        id: authedUser.id,
+        email: authedUser.email,
+        fullName,
+      }
+    );
+
+    // Send the events that the active sitemap is listening for.
+    const eventName =
+      source === 'local_register'
+        ? 'mm:registration-success'
+        : source === 'local_profile_update'
+          ? 'mm:profile-updated'
+          : 'mm:login-success';
+
+    window.dispatchEvent(new CustomEvent(eventName, { detail }));
+  }, []);
 
   useEffect(() => {
     const localUser = getLocalSessionUser();
@@ -44,36 +67,36 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (!prevAnalyticsRef.current && analyticsAllowed && user?.id && user?.email) {
-      dispatchCustomerEvent('mm:login-success', user, 'local_login');
+      emitIdentity(user, 'local_login');
     }
     prevAnalyticsRef.current = analyticsAllowed;
-  }, [analyticsAllowed, user]);
+  }, [analyticsAllowed, user, emitIdentity]);
 
   const signUp = useCallback(async ({ fullName, email, phoneNumber, password }) => {
     try {
       const result = await localSignUp({ fullName, email, phoneNumber, password });
       if (!result.error && result.data?.user) {
         setUser(result.data.user);
-        dispatchCustomerEvent('mm:registration-success', result.data.user, 'local_register');
+        emitIdentity(result.data.user, 'local_register');
       }
       return result;
     } catch (err) {
       return { data: null, error: err };
     }
-  }, []);
+  }, [emitIdentity]);
 
   const signIn = useCallback(async ({ email, password }) => {
     try {
       const result = await localSignIn({ email, password });
       if (!result.error && result.data?.user) {
         setUser(result.data.user);
-        dispatchCustomerEvent('mm:login-success', result.data.user, 'local_login');
+        emitIdentity(result.data.user, 'local_login');
       }
       return result;
     } catch (err) {
       return { data: null, error: err };
     }
-  }, []);
+  }, [emitIdentity]);
 
   const signOut = useCallback(async () => {
     clearPersonalizationIdentity();
@@ -99,11 +122,11 @@ export function AuthProvider({ children }) {
       const res = localUpdateProfile({ userId: user.id, fullName, phoneNumber });
       if (!res.error && res.data?.user) {
         setUser(res.data.user);
-        dispatchCustomerEvent('mm:profile-updated', res.data.user, 'local_profile_update');
+        emitIdentity(res.data.user, 'local_profile_update');
       }
       return res;
     },
-    [user]
+    [user, emitIdentity]
   );
 
   return (
