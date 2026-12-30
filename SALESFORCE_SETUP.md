@@ -35,14 +35,16 @@ Formatted for `window.SalesforceInteractions.sendEvent(...)`, `window.Evergage.s
 - `Add to Cart` & `Remove from Cart`
 - `Cart View` (`/cart`)
 - `Checkout Started` (`/checkout`)
-- `Order Completed` (`/order-success`)
+- `Order Completed` / `Purchase` (`/order-success`)
+- `Order Placed` (`userEngagement` on `/order-success` with extracted product name, price, summary, tracking code, estimated delivery, and botanical care note for MCN email merge fields)
+- `Order Delivered` (`userEngagement` triggered via `Simulate Delivery Confirmation` on `/order-success` or `/account`)
 - `Identity Sync` (after authentication + Analytics consent)
 
 ### Consistent DOM Selectors
 - Page type: `[data-sf-page-type]` (`home`, `category`, `product`, `collections`, `about`, `cart`, `checkout`, `order_confirmation`, `login`, `register`, `account`)
 - Product attributes: `[data-sf-product-id]`, `[data-sf-product-name]`, `[data-sf-category]`, `[data-sf-collection]`, `[data-sf-price]`, `[data-sf-currency="INR"]`, `[data-sf-availability]`, `[data-sf-url]`
-- Action buttons: `[data-sf-action="add-to-cart"]`, `[data-sf-action="remove-from-cart"]`
-- Cart / Order totals: `[data-sf-cart-count]`, `[data-sf-cart-subtotal]`, `[data-sf-cart-total]`, `[data-sf-order-id]`, `[data-sf-order-total]`
+- Action buttons: `[data-sf-action="add-to-cart"]`, `[data-sf-action="remove-from-cart"]`, `[data-sf-action="mark-delivered"]`
+- Cart / Order attributes: `[data-sf-cart-count]`, `[data-sf-cart-subtotal]`, `[data-sf-cart-total]`, `[data-sf-order-id]`, `[data-sf-order-status]`, `[data-sf-order-total]`, `[data-sf-order-formatted-total]`, `[data-sf-order-primary-product]`, `[data-sf-order-primary-price]`, `[data-sf-order-product-names]`, `[data-sf-order-product-prices]`, `[data-sf-order-summary]`, `[data-sf-tracking-code]`, `[data-sf-estimated-delivery]`, `[data-sf-care-tip]`, `[data-sf-customer-email]`, `[data-sf-shipping-address]`
 - Authenticated account: `[data-sf-customer-id]`
 
 ### Verifying Events in Chrome DevTools Console

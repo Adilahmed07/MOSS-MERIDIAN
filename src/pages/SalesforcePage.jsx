@@ -52,17 +52,91 @@ const RECOMMENDED_SITEMAP = `// ================================================
   const productCategory = () => productRoot()?.dataset.sfCategory || null;
   const productPrice = () => Number(productRoot()?.dataset.sfPrice || 0);
 
-  const orderId = () =>
-    document.querySelector("[data-sf-order-id]")?.dataset.sfOrderId || null;
-  const orderTotal = () =>
-    Number(document.querySelector("[data-sf-order-total]")?.dataset.sfOrderTotal || 0);
-  const orderLineItems = () => {
+  const orderScope = (scopeEl) =>
+    scopeEl || document.querySelector('[data-sf-page-type="order_confirmation"]') || document.querySelector("[data-sf-order-id]");
+  const orderAttr = (scopeEl, attr, fallback = "") => orderScope(scopeEl)?.dataset?.[attr] || fallback;
+  const orderId = (scopeEl) => orderAttr(scopeEl, "sfOrderId", null);
+  const orderTotal = (scopeEl) => Number(orderAttr(scopeEl, "sfOrderTotal", 0));
+  const orderSubtotal = (scopeEl) => Number(orderAttr(scopeEl, "sfOrderSubtotal", 0));
+  const orderDeliveryFee = (scopeEl) => Number(orderAttr(scopeEl, "sfOrderDelivery", 0));
+  const orderLineItems = (scopeEl) => {
     try {
-      const raw = document.querySelector("[data-sf-order-items]")?.dataset.sfOrderItems;
-      return raw ? JSON.parse(raw) : [];
+      const raw = orderAttr(scopeEl, "sfOrderItems", "");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.map(({ catalogObjectType, catalogObjectId, quantity, price }) => ({
+            catalogObjectType: catalogObjectType || "Product",
+            catalogObjectId,
+            quantity: Number(quantity || 1),
+            price: Number(price || 0),
+          }))
+        : [];
     } catch {
       return [];
     }
+  };
+
+  const sendOrderEmailEngagement = (eventName, statusOverride, scopeEl) => {
+    const el = orderScope(scopeEl);
+    const id = orderId(el);
+    if (!id) return;
+
+    const email = orderAttr(el, "sfCustomerEmail");
+    const cid = orderAttr(el, "sfCustomerId");
+    const fullName = orderAttr(el, "sfCustomerName");
+
+    SI.sendEvent({
+      interaction: {
+        name: eventName,
+        eventType: "userEngagement",
+        orderId: id,
+        orderStatus: statusOverride || orderAttr(el, "sfOrderStatus", eventName),
+        trackingCode: orderAttr(el, "sfTrackingCode"),
+        estimatedDelivery: orderAttr(el, "sfEstimatedDelivery"),
+        botanicalCareTip: orderAttr(el, "sfCareTip"),
+        productId: orderAttr(el, "sfOrderPrimaryProductId"),
+        productIds: orderAttr(el, "sfOrderProductIds"),
+        productName: orderAttr(el, "sfOrderPrimaryProduct"),
+        productNames: orderAttr(el, "sfOrderProductNames"),
+        productPrice: Number(orderAttr(el, "sfOrderPrimaryPrice", 0)),
+        productPrices: orderAttr(el, "sfOrderProductPrices"),
+        productCategory: orderAttr(el, "sfOrderProductCategory"),
+        productImageUrl: orderAttr(el, "sfOrderProductImage"),
+        itemCount: Number(orderAttr(el, "sfOrderItemCount", 0)),
+        subtotal: orderSubtotal(el),
+        deliveryFee: orderDeliveryFee(el),
+        totalValue: orderTotal(el),
+        formattedTotal: orderAttr(el, "sfOrderFormattedTotal"),
+        formattedSubtotal: orderAttr(el, "sfOrderFormattedSubtotal"),
+        currency: "INR",
+        orderSummary: orderAttr(el, "sfOrderSummary"),
+        customerName: fullName,
+        customerEmail: email,
+        customerPhone: orderAttr(el, "sfCustomerPhone"),
+        shippingAddress: orderAttr(el, "sfShippingAddress"),
+        paymentMethod: orderAttr(el, "sfPaymentMethod"),
+      },
+      ...(email || cid
+        ? {
+            user: {
+              ...(cid
+                ? {
+                    identities: {
+                      customerId: cid,
+                      ...(email ? { emailAddress: email } : {}),
+                    },
+                  }
+                : {}),
+              attributes: {
+                ...(cid ? { customerId: cid } : {}),
+                ...(email ? { email } : {}),
+                ...(fullName ? { fullName } : {}),
+                isAnonymous: 0,
+              },
+            },
+          }
+        : {}),
+    });
   };
 
   const hasAnalyticsConsent = () => {
@@ -122,8 +196,30 @@ const RECOMMENDED_SITEMAP = `// ================================================
             },
           });
         }),
+        SI.listener("click", '[data-sf-action="mark-delivered"]', (event) => {
+          const button = event.target.closest('[data-sf-action="mark-delivered"]');
+          const scopeEl =
+            button?.closest("[data-sf-order-id]") ||
+            document.querySelector('[data-sf-page-type="order_confirmation"]');
+          if (!scopeEl) return;
+          sendOrderEmailEngagement("Order Delivered", "Order Delivered", scopeEl);
+        }),
       ],
-      onActionEvent: (actionEvent) => actionEvent,
+      onActionEvent: (actionEvent) => {
+        if (
+          actionEvent?.interaction?.name === SI.OrderInteractionName.Purchase &&
+          window.location.pathname === "/order-success"
+        ) {
+          const currentOrderId = orderId();
+          if (currentOrderId && window.__MM_SF_SENT_ORDER_PLACED__ !== currentOrderId) {
+            window.__MM_SF_SENT_ORDER_PLACED__ = currentOrderId;
+            window.setTimeout(() => {
+              sendOrderEmailEngagement("Order Placed", "Order Placed");
+            }, 0);
+          }
+        }
+        return actionEvent;
+      },
     },
 
     pageTypeDefault: {

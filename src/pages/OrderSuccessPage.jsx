@@ -1,17 +1,44 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { formatINR } from '../lib/format';
+import {
+  buildEstimatedDeliveryWindow,
+  buildOrderEmailSummary,
+  formatINR,
+  getBotanicalCareTip,
+} from '../lib/format';
 import { useAuth } from '../context/AuthContext';
+import { useCart } from '../context/CartContext';
 import { SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
 import './OrderSuccessPage.css';
 
 export default function OrderSuccessPage() {
   const location = useLocation();
   const { user } = useAuth();
-  const order = location.state?.order;
+  const { getLastOrder, updateOrderStatus } = useCart();
+  const initialOrder = location.state?.order || getLastOrder();
+  const [order, setOrder] = useState(() =>
+    initialOrder
+      ? {
+          status: 'Order Placed',
+          trackingCode: `MM-TRK-${initialOrder.orderNumber}`,
+          estimatedDelivery: buildEstimatedDeliveryWindow(initialOrder.createdAt),
+          botanicalCareTip: getBotanicalCareTip(initialOrder.items?.[0]?.category),
+          ...initialOrder,
+        }
+      : null
+  );
+  const trackedOrderRef = useRef('');
+
+  const summary = useMemo(() => buildOrderEmailSummary(order), [order]);
 
   useEffect(() => {
-    if (!order) return;
+    if (!order || trackedOrderRef.current === order.orderNumber) return;
+    trackedOrderRef.current = order.orderNumber;
+
+    const customerIdentity = user
+      ? { id: user.id, email: user.email, fullName: user.user_metadata?.full_name || '' }
+      : null;
+
     trackPersonalizationEvent(
       SF_EVENTS.ORDER_COMPLETED,
       {
@@ -25,30 +52,98 @@ export default function OrderSuccessPage() {
           category: i.category,
           price: i.price,
           quantity: i.quantity,
+          imageUrl: i.image || i.fallbackImage || '',
         })),
       },
-      user ? { id: user.id, email: user.email } : null
+      customerIdentity
     );
-  }, [order, user]);
+
+    trackPersonalizationEvent(
+      SF_EVENTS.ORDER_PLACED,
+      {
+        orderNumber: order.orderNumber,
+        orderStatus: order.status || 'Order Placed',
+        trackingCode: order.trackingCode,
+        estimatedDelivery: order.estimatedDelivery,
+        botanicalCareTip: order.botanicalCareTip,
+        subtotal: order.subtotal,
+        deliveryFee: order.deliveryFee,
+        total: order.total,
+        customerName: order.customer?.fullName || '',
+        customerEmail: order.customer?.email || '',
+        customerPhone: order.customer?.phone || '',
+        shippingAddress: order.customer?.address || '',
+        paymentMethod: order.paymentMethod || '',
+        ...summary,
+      },
+      customerIdentity
+    );
+  }, [order, summary, user]);
+
+  const handleMarkDelivered = () => {
+    if (!order) return;
+    const deliveredAt = new Date().toISOString();
+    const updated = updateOrderStatus(order.orderNumber, 'Order Delivered', deliveredAt);
+    const nextOrder = updated || { ...order, status: 'Order Delivered', deliveredAt };
+    setOrder(nextOrder);
+
+    const customerIdentity = user
+      ? { id: user.id, email: user.email, fullName: user.user_metadata?.full_name || '' }
+      : null;
+
+    trackPersonalizationEvent(
+      SF_EVENTS.ORDER_DELIVERED,
+      {
+        orderNumber: nextOrder.orderNumber,
+        orderStatus: 'Order Delivered',
+        trackingCode: nextOrder.trackingCode,
+        estimatedDelivery: nextOrder.estimatedDelivery,
+        botanicalCareTip: nextOrder.botanicalCareTip,
+        subtotal: nextOrder.subtotal,
+        deliveryFee: nextOrder.deliveryFee,
+        total: nextOrder.total,
+        customerName: nextOrder.customer?.fullName || '',
+        customerEmail: nextOrder.customer?.email || '',
+        customerPhone: nextOrder.customer?.phone || '',
+        shippingAddress: nextOrder.customer?.address || '',
+        paymentMethod: nextOrder.paymentMethod || '',
+        ...summary,
+      },
+      customerIdentity
+    );
+  };
 
   return (
     <div
       className="success-page section"
       data-sf-page-type="order_confirmation"
       data-sf-order-id={order?.orderNumber || ''}
+      data-sf-order-status={order?.status || 'Order Placed'}
+      data-sf-tracking-code={order?.trackingCode || ''}
+      data-sf-estimated-delivery={order?.estimatedDelivery || ''}
+      data-sf-care-tip={order?.botanicalCareTip || ''}
+      data-sf-order-subtotal={order?.subtotal || 0}
+      data-sf-order-delivery={order?.deliveryFee || 0}
       data-sf-order-total={order?.total || 0}
-      data-sf-order-items={
-        order
-          ? JSON.stringify(
-              order.items.map((i) => ({
-                catalogObjectType: 'Product',
-                catalogObjectId: i.id,
-                quantity: i.quantity,
-                price: i.price,
-              }))
-            )
-          : '[]'
-      }
+      data-sf-order-formatted-total={summary.formattedTotal}
+      data-sf-order-formatted-subtotal={summary.formattedSubtotal}
+      data-sf-order-item-count={summary.itemCount}
+      data-sf-order-product-ids={summary.productIds}
+      data-sf-order-product-names={summary.productNames}
+      data-sf-order-primary-product-id={summary.primaryProductId}
+      data-sf-order-primary-product={summary.primaryProductName}
+      data-sf-order-primary-price={summary.primaryProductPrice}
+      data-sf-order-product-prices={summary.productPrices}
+      data-sf-order-product-category={summary.primaryProductCategory}
+      data-sf-order-product-image={summary.primaryProductImageUrl}
+      data-sf-order-summary={summary.orderSummary}
+      data-sf-order-items={JSON.stringify(summary.lineItems)}
+      data-sf-customer-id={user?.id || ''}
+      data-sf-customer-name={order?.customer?.fullName || ''}
+      data-sf-customer-email={order?.customer?.email || ''}
+      data-sf-customer-phone={order?.customer?.phone || ''}
+      data-sf-shipping-address={order?.customer?.address || ''}
+      data-sf-payment-method={order?.paymentMethod || ''}
       data-sf-currency="INR"
     >
       <div className="container success-card">
@@ -84,8 +179,12 @@ export default function OrderSuccessPage() {
           <circle cx="48" cy="14" r="3" fill="#B56C50" />
         </svg>
 
-        <p className="eyebrow">Demo Order Confirmed</p>
-        <h1 className="display-lg">Your little world is being prepared.</h1>
+        <p className="eyebrow">{order?.status || 'Demo Order Confirmed'}</p>
+        <h1 className="display-lg">
+          {order?.status === 'Order Delivered'
+            ? 'Your little world has arrived.'
+            : 'Your little world is being prepared.'}
+        </h1>
         <p className="lead success-card__sub">
           Thank you for placing this demonstration order with MOSS &amp; MERIDIAN. No payment was
           processed.
@@ -112,6 +211,12 @@ export default function OrderSuccessPage() {
                 <strong>Dispatch To:</strong> {order.customer.address}
               </p>
               <p>
+                <strong>Tracking Reference:</strong> {order.trackingCode}
+              </p>
+              <p>
+                <strong>Estimated Delivery:</strong> {order.estimatedDelivery}
+              </p>
+              <p>
                 <strong>Flow:</strong> {order.paymentMethod}
               </p>
             </div>
@@ -120,12 +225,40 @@ export default function OrderSuccessPage() {
               {order.items.map((item) => (
                 <li key={item.id}>
                   <span>
-                    {item.name} × {item.quantity}
+                    {item.name} × {item.quantity} ({formatINR(item.price)} each)
                   </span>
                   <span>{formatINR(item.price * item.quantity)}</span>
                 </li>
               ))}
             </ul>
+
+            {order.botanicalCareTip && (
+              <div className="success-receipt__care">
+                <span className="eyebrow">Botanical Care Note</span>
+                <p>{order.botanicalCareTip}</p>
+              </div>
+            )}
+
+            <div className="success-receipt__delivery-trigger">
+              <span
+                className={`success-status-pill ${
+                  order.status === 'Order Delivered' ? 'success-status-pill--done' : ''
+                }`}
+              >
+                Status: {order.status || 'Order Placed'}
+              </span>
+              {order.status !== 'Order Delivered' && (
+                <button
+                  type="button"
+                  className="btn btn--outline btn--sm"
+                  data-sf-action="mark-delivered"
+                  data-sf-order-id={order.orderNumber}
+                  onClick={handleMarkDelivered}
+                >
+                  Simulate Delivery Confirmation
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <p className="notice" style={{ maxWidth: '460px', marginInline: 'auto' }}>

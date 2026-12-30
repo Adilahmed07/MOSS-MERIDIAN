@@ -35,6 +35,8 @@ export const SF_EVENTS = Object.freeze({
   CART_VIEW: 'Cart View',
   CHECKOUT_STARTED: 'Checkout Started',
   ORDER_COMPLETED: 'Order Completed',
+  ORDER_PLACED: 'Order Placed',
+  ORDER_DELIVERED: 'Order Delivered',
   CATEGORY_VIEW: 'Category View',
   IDENTITY_SYNC: 'Identity Sync',
 });
@@ -324,9 +326,45 @@ function toSalesforcePayload(eventName, payload, customerIdentity, sdk = null) {
               attributes: {
                 name: item.productName,
                 category: item.category,
+                imageUrl: item.imageUrl,
               },
             })),
           },
+        },
+        ...(userSection ? { user: userSection } : {}),
+      };
+
+    case SF_EVENTS.ORDER_PLACED:
+    case SF_EVENTS.ORDER_DELIVERED:
+      return {
+        interaction: {
+          name: eventName,
+          eventType: 'userEngagement',
+          orderId: payload.orderNumber,
+          orderStatus: payload.orderStatus || eventName,
+          trackingCode: payload.trackingCode || '',
+          estimatedDelivery: payload.estimatedDelivery || '',
+          botanicalCareTip: payload.botanicalCareTip || '',
+          productId: payload.primaryProductId || '',
+          productName: payload.primaryProductName || '',
+          productNames: payload.productNames || '',
+          productPrice: Number(payload.primaryProductPrice || 0),
+          productPrices: payload.productPrices || '',
+          productCategory: payload.primaryProductCategory || '',
+          productImageUrl: payload.primaryProductImageUrl || '',
+          itemCount: Number(payload.itemCount || 0),
+          subtotal: Number(payload.subtotal || 0),
+          deliveryFee: Number(payload.deliveryFee || 0),
+          totalValue: Number(payload.total || 0),
+          formattedTotal: payload.formattedTotal || '',
+          formattedSubtotal: payload.formattedSubtotal || '',
+          currency: 'INR',
+          orderSummary: payload.orderSummary || '',
+          customerName: payload.customerName || '',
+          customerEmail: payload.customerEmail || '',
+          customerPhone: payload.customerPhone || '',
+          shippingAddress: payload.shippingAddress || '',
+          paymentMethod: payload.paymentMethod || '',
         },
         ...(userSection ? { user: userSection } : {}),
       };

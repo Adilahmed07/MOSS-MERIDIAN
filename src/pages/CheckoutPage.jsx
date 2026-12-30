@@ -2,7 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
-import { formatINR } from '../lib/format';
+import {
+  buildEstimatedDeliveryWindow,
+  formatINR,
+  getBotanicalCareTip,
+} from '../lib/format';
 import { SF_EVENTS, splitFullName, trackPersonalizationEvent } from '../lib/personalization';
 import './CheckoutPage.css';
 
@@ -101,11 +105,17 @@ export default function CheckoutPage() {
 
     setPlacing(true);
     const randomCode = Math.floor(1000 + Math.random() * 9000);
+    const createdAt = new Date().toISOString();
     const orderNumber = `MM-${new Date().getFullYear()}-${randomCode}`;
+    const trackingCode = `MM-TRK-${new Date().getFullYear()}-${randomCode}`;
 
     const orderRecord = {
       orderNumber,
-      createdAt: new Date().toISOString(),
+      trackingCode,
+      status: 'Order Placed',
+      createdAt,
+      estimatedDelivery: buildEstimatedDeliveryWindow(createdAt),
+      botanicalCareTip: getBotanicalCareTip(items[0]?.category),
       userId: user?.id || null,
       customer: {
         fullName: fullName.trim(),
@@ -121,9 +131,7 @@ export default function CheckoutPage() {
       total,
     };
 
-    if (user?.id) {
-      recordDemoOrder(orderRecord);
-    }
+    recordDemoOrder(orderRecord);
 
     // Dispatch real-time buyer identity, email & phone for Data Cloud / MCN activation
     const cleanFullName = fullName.trim();

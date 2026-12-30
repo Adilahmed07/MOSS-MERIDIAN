@@ -3,12 +3,19 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { useConsent } from '../context/ConsentContext';
-import { formatDate, formatINR } from '../lib/format';
+import {
+  buildEstimatedDeliveryWindow,
+  buildOrderEmailSummary,
+  formatDate,
+  formatINR,
+  getBotanicalCareTip,
+} from '../lib/format';
+import { SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
 import './AccountPage.css';
 
 export default function AccountPage() {
   const { user, signOut, updateProfile } = useAuth();
-  const { getUserOrders } = useCart();
+  const { getUserOrders, updateOrderStatus } = useCart();
   const { analyticsAllowed, openPreferences } = useConsent();
   const navigate = useNavigate();
 
@@ -19,8 +26,41 @@ export default function AccountPage() {
   const [phoneNumber, setPhoneNumber] = useState(currentPhone);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(null);
+  const [orders, setOrders] = useState(() => getUserOrders(user?.id));
 
-  const orders = getUserOrders(user?.id);
+  const handleMarkOrderDelivered = (order) => {
+    if (!order) return;
+    const deliveredAt = new Date().toISOString();
+    const updated = updateOrderStatus(order.orderNumber, 'Order Delivered', deliveredAt);
+    const nextOrder = updated || { ...order, status: 'Order Delivered', deliveredAt };
+    setOrders((prev) =>
+      prev.map((o) => (o.orderNumber === order.orderNumber ? nextOrder : o))
+    );
+
+    const summary = buildOrderEmailSummary(nextOrder);
+    trackPersonalizationEvent(
+      SF_EVENTS.ORDER_DELIVERED,
+      {
+        orderNumber: nextOrder.orderNumber,
+        orderStatus: 'Order Delivered',
+        trackingCode: nextOrder.trackingCode || `MM-TRK-${nextOrder.orderNumber}`,
+        estimatedDelivery:
+          nextOrder.estimatedDelivery || buildEstimatedDeliveryWindow(nextOrder.createdAt),
+        botanicalCareTip:
+          nextOrder.botanicalCareTip || getBotanicalCareTip(nextOrder.items?.[0]?.category),
+        subtotal: nextOrder.subtotal,
+        deliveryFee: nextOrder.deliveryFee,
+        total: nextOrder.total,
+        customerName: nextOrder.customer?.fullName || currentName,
+        customerEmail: nextOrder.customer?.email || user?.email || '',
+        customerPhone: nextOrder.customer?.phone || currentPhone,
+        shippingAddress: nextOrder.customer?.address || '',
+        paymentMethod: nextOrder.paymentMethod || '',
+        ...summary,
+      },
+      user ? { id: user.id, email: user.email, fullName: currentName } : null
+    );
+  };
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
@@ -205,27 +245,82 @@ export default function AccountPage() {
             </div>
           ) : (
             <div className="orders-list">
-              {orders.map((order) => (
-                <article key={order.orderNumber} className="order-row">
-                  <div className="order-row__top">
-                    <div>
-                      <p className="order-row__num">{order.orderNumber}</p>
-                      <p className="order-row__date">{formatDate(order.createdAt)}</p>
+              {orders.map((order) => {
+                const summary = buildOrderEmailSummary(order);
+                const status = order.status || 'Order Placed';
+                const trackingCode = order.trackingCode || `MM-TRK-${order.orderNumber}`;
+                const estimatedDelivery =
+                  order.estimatedDelivery || buildEstimatedDeliveryWindow(order.createdAt);
+                const careTip =
+                  order.botanicalCareTip || getBotanicalCareTip(order.items?.[0]?.category);
+
+                return (
+                  <article
+                    key={order.orderNumber}
+                    className="order-row"
+                    data-sf-order-id={order.orderNumber}
+                    data-sf-order-status={status}
+                    data-sf-tracking-code={trackingCode}
+                    data-sf-estimated-delivery={estimatedDelivery}
+                    data-sf-care-tip={careTip}
+                    data-sf-order-subtotal={order.subtotal || 0}
+                    data-sf-order-delivery={order.deliveryFee || 0}
+                    data-sf-order-total={order.total || 0}
+                    data-sf-order-formatted-total={summary.formattedTotal}
+                    data-sf-order-formatted-subtotal={summary.formattedSubtotal}
+                    data-sf-order-item-count={summary.itemCount}
+                    data-sf-order-product-ids={summary.productIds}
+                    data-sf-order-product-names={summary.productNames}
+                    data-sf-order-primary-product-id={summary.primaryProductId}
+                    data-sf-order-primary-product={summary.primaryProductName}
+                    data-sf-order-primary-price={summary.primaryProductPrice}
+                    data-sf-order-product-prices={summary.productPrices}
+                    data-sf-order-product-category={summary.primaryProductCategory}
+                    data-sf-order-product-image={summary.primaryProductImageUrl}
+                    data-sf-order-summary={summary.orderSummary}
+                    data-sf-order-items={JSON.stringify(summary.lineItems)}
+                    data-sf-customer-id={user?.id || ''}
+                    data-sf-customer-name={order.customer?.fullName || currentName}
+                    data-sf-customer-email={order.customer?.email || user?.email || ''}
+                    data-sf-customer-phone={order.customer?.phone || currentPhone}
+                    data-sf-shipping-address={order.customer?.address || ''}
+                    data-sf-payment-method={order.paymentMethod || ''}
+                    data-sf-currency="INR"
+                  >
+                    <div className="order-row__top">
+                      <div>
+                        <p className="order-row__num">{order.orderNumber}</p>
+                        <p className="order-row__date">{formatDate(order.createdAt)}</p>
+                      </div>
+                      <div className="order-row__right">
+                        <span className="order-row__status">{status}</span>
+                        <span className="order-row__total">{formatINR(order.total)}</span>
+                      </div>
                     </div>
-                    <div className="order-row__right">
-                      <span className="order-row__status">Demo Order Confirmed</span>
-                      <span className="order-row__total">{formatINR(order.total)}</span>
+                    <ul className="order-row__items">
+                      {order.items.map((item) => (
+                        <li key={item.id}>
+                          {item.name} × {item.quantity} — {formatINR(item.price * item.quantity)}
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="order-row__footer">
+                      <span className="order-row__track">Tracking: {trackingCode}</span>
+                      {status !== 'Order Delivered' && (
+                        <button
+                          type="button"
+                          className="btn btn--outline btn--sm"
+                          data-sf-action="mark-delivered"
+                          data-sf-order-id={order.orderNumber}
+                          onClick={() => handleMarkOrderDelivered(order)}
+                        >
+                          Simulate Delivery Confirmation
+                        </button>
+                      )}
                     </div>
-                  </div>
-                  <ul className="order-row__items">
-                    {order.items.map((item) => (
-                      <li key={item.id}>
-                        {item.name} × {item.quantity} — {formatINR(item.price * item.quantity)}
-                      </li>
-                    ))}
-                  </ul>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </div>

@@ -10,6 +10,7 @@ import { useAuth } from './AuthContext';
 
 const CART_STORAGE_KEY = 'mm_cart_items_v1';
 const ORDERS_STORAGE_KEY = 'mm_demo_orders_v1';
+const LAST_ORDER_STORAGE_KEY = 'mm_last_demo_order_v1';
 
 const CartContext = createContext(null);
 
@@ -161,16 +162,56 @@ export function CartProvider({ children }) {
     (order) => {
       if (!order) return;
       try {
-        const raw = window.localStorage.getItem(ORDERS_STORAGE_KEY);
-        const existing = raw ? JSON.parse(raw) : [];
-        const nextOrders = [order, ...(Array.isArray(existing) ? existing : [])].slice(0, 25);
-        window.localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(nextOrders));
+        window.localStorage.setItem(LAST_ORDER_STORAGE_KEY, JSON.stringify(order));
+        if (order.userId) {
+          const raw = window.localStorage.getItem(ORDERS_STORAGE_KEY);
+          const existing = raw ? JSON.parse(raw) : [];
+          const nextOrders = [order, ...(Array.isArray(existing) ? existing : [])].slice(0, 25);
+          window.localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(nextOrders));
+        }
       } catch {
         // Ignore storage errors
       }
     },
     []
   );
+
+  const getLastOrder = useCallback(() => {
+    try {
+      const raw = window.localStorage.getItem(LAST_ORDER_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const updateOrderStatus = useCallback((orderNumber, nextStatus, deliveredAt = new Date().toISOString()) => {
+    if (!orderNumber || !nextStatus) return null;
+    let updatedOrder = null;
+    try {
+      const lastRaw = window.localStorage.getItem(LAST_ORDER_STORAGE_KEY);
+      const lastParsed = lastRaw ? JSON.parse(lastRaw) : null;
+      if (lastParsed && lastParsed.orderNumber === orderNumber) {
+        updatedOrder = { ...lastParsed, status: nextStatus, deliveredAt };
+        window.localStorage.setItem(LAST_ORDER_STORAGE_KEY, JSON.stringify(updatedOrder));
+      }
+
+      const raw = window.localStorage.getItem(ORDERS_STORAGE_KEY);
+      const existing = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(existing)) {
+        const nextOrders = existing.map((o) => {
+          if (o.orderNumber !== orderNumber) return o;
+          const next = { ...o, status: nextStatus, deliveredAt };
+          updatedOrder = next;
+          return next;
+        });
+        window.localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(nextOrders));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return updatedOrder;
+  }, []);
 
   const getUserOrders = useCallback((userId) => {
     if (!userId) return [];
@@ -211,6 +252,8 @@ export function CartProvider({ children }) {
         removeFromCart,
         clearCart,
         recordDemoOrder,
+        getLastOrder,
+        updateOrderStatus,
         getUserOrders,
       }}
     >
