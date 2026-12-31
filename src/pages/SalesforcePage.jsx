@@ -15,6 +15,13 @@ const RECOMMENDED_SITEMAP = `// ================================================
 // ======================================================
 
 (function () {
+  "use strict";
+
+  // Prevent duplicate sitemap / listener registration on SPA re-eval
+  if (window.__MM_SF_SITEMAP_INITIALIZED__) {
+    return;
+  }
+
   // Resolve SalesforceInteractions in both Sitemap Sandbox and window global
   const SI =
     typeof DataCloudInteractions !== "undefined"
@@ -25,7 +32,7 @@ const RECOMMENDED_SITEMAP = `// ================================================
           window.SalesforceInteractions ||
           (window.getSalesforceInteractions ? window.getSalesforceInteractions() : null);
 
-  if (!SI) {
+  if (!SI || typeof SI.initSitemap !== "function") {
     console.error("Salesforce Personalization SDK is not loaded.");
     return;
   }
@@ -43,6 +50,8 @@ const RECOMMENDED_SITEMAP = `// ================================================
   // ----------------------------------------------------
   // RESOLVERS (evaluated dynamically on each matched page)
   // ----------------------------------------------------
+  const currentPath = () => window.location.pathname.replace(/\\/+$/, "") || "/";
+
   const productRoot = () =>
     document.querySelector('[data-sf-page-type="product"]') ||
     document.querySelector("[data-sf-product-id]");
@@ -52,100 +61,13 @@ const RECOMMENDED_SITEMAP = `// ================================================
   const productCategory = () => productRoot()?.dataset.sfCategory || null;
   const productPrice = () => Number(productRoot()?.dataset.sfPrice || 0);
 
-  const orderScope = (scopeEl) =>
-    scopeEl || document.querySelector('[data-sf-page-type="order_confirmation"]') || document.querySelector("[data-sf-order-id]");
-  const orderAttr = (scopeEl, attr, fallback = "") => orderScope(scopeEl)?.dataset?.[attr] || fallback;
-  const orderId = (scopeEl) => orderAttr(scopeEl, "sfOrderId", null);
-  const orderTotal = (scopeEl) => Number(orderAttr(scopeEl, "sfOrderTotal", 0));
-  const orderSubtotal = (scopeEl) => Number(orderAttr(scopeEl, "sfOrderSubtotal", 0));
-  const orderDeliveryFee = (scopeEl) => Number(orderAttr(scopeEl, "sfOrderDelivery", 0));
-  const orderLineItems = (scopeEl) => {
-    try {
-      const raw = orderAttr(scopeEl, "sfOrderItems", "");
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed)
-        ? parsed.map(({ catalogObjectType, catalogObjectId, quantity, price }) => ({
-            catalogObjectType: catalogObjectType || "Product",
-            catalogObjectId,
-            quantity: Number(quantity || 1),
-            price: Number(price || 0),
-          }))
-        : [];
-    } catch {
-      return [];
-    }
-  };
-
-  const sendOrderEmailEngagement = (eventName, statusOverride, scopeEl) => {
-    const el = orderScope(scopeEl);
-    const id = orderId(el);
-    if (!id) return;
-
-    const email = orderAttr(el, "sfCustomerEmail");
-    const cid = orderAttr(el, "sfCustomerId");
-    const fullName = orderAttr(el, "sfCustomerName");
-
-    SI.sendEvent({
-      interaction: {
-        name: eventName,
-        eventType: "userEngagement",
-        orderId: id,
-        orderStatus: statusOverride || orderAttr(el, "sfOrderStatus", eventName),
-        trackingCode: orderAttr(el, "sfTrackingCode"),
-        estimatedDelivery: orderAttr(el, "sfEstimatedDelivery"),
-        botanicalCareTip: orderAttr(el, "sfCareTip"),
-        productId: orderAttr(el, "sfOrderPrimaryProductId"),
-        productIds: orderAttr(el, "sfOrderProductIds"),
-        productName: orderAttr(el, "sfOrderPrimaryProduct"),
-        productNames: orderAttr(el, "sfOrderProductNames"),
-        productPrice: Number(orderAttr(el, "sfOrderPrimaryPrice", 0)),
-        productPrices: orderAttr(el, "sfOrderProductPrices"),
-        productCategory: orderAttr(el, "sfOrderProductCategory"),
-        productImageUrl: orderAttr(el, "sfOrderProductImage"),
-        itemCount: Number(orderAttr(el, "sfOrderItemCount", 0)),
-        subtotal: orderSubtotal(el),
-        deliveryFee: orderDeliveryFee(el),
-        totalValue: orderTotal(el),
-        formattedTotal: orderAttr(el, "sfOrderFormattedTotal"),
-        formattedSubtotal: orderAttr(el, "sfOrderFormattedSubtotal"),
-        currency: "INR",
-        orderSummary: orderAttr(el, "sfOrderSummary"),
-        customerName: fullName,
-        customerEmail: email,
-        customerPhone: orderAttr(el, "sfCustomerPhone"),
-        shippingAddress: orderAttr(el, "sfShippingAddress"),
-        paymentMethod: orderAttr(el, "sfPaymentMethod"),
-      },
-      ...(email || cid
-        ? {
-            user: {
-              ...(cid
-                ? {
-                    identities: {
-                      customerId: cid,
-                      ...(email ? { emailAddress: email } : {}),
-                    },
-                  }
-                : {}),
-              attributes: {
-                ...(cid ? { customerId: cid } : {}),
-                ...(email ? { email } : {}),
-                ...(fullName ? { fullName } : {}),
-                isAnonymous: 0,
-              },
-            },
-          }
-        : {}),
-    });
-  };
-
   const hasAnalyticsConsent = () => {
     try {
       const raw = window.localStorage.getItem("mm_cookie_consent_v1");
-      if (!raw) return true; // Allows Sitemap Debug testing before banner choice if needed
+      if (!raw) return false;
       return Boolean(JSON.parse(raw).analytics);
     } catch {
-      return true;
+      return false;
     }
   };
 
@@ -155,10 +77,13 @@ const RECOMMENDED_SITEMAP = `// ================================================
   // ----------------------------------------------------
   // SITEMAP CONFIGURATION
   // ----------------------------------------------------
+  // Standard Purchase, Order Placed, and Order Delivered events are sent once
+  // per orderId by src/lib/personalization.js so there is a single sender.
   const sitemapConfig = {
     global: {
       listeners: [
         SI.listener("click", '[data-sf-action="add-to-cart"]', (event) => {
+          if (!hasAnalyticsConsent()) return;
           const button = event.target.closest('[data-sf-action="add-to-cart"]');
           const card = button?.closest("[data-sf-product-id]") || productRoot();
           const id = button?.dataset.sfProductId || card?.dataset.sfProductId;
@@ -181,6 +106,7 @@ const RECOMMENDED_SITEMAP = `// ================================================
           });
         }),
         SI.listener("click", '[data-sf-action="remove-from-cart"]', (event) => {
+          if (!hasAnalyticsConsent()) return;
           const button = event.target.closest('[data-sf-action="remove-from-cart"]');
           const id = button?.dataset.sfProductId;
           if (!id) return;
@@ -196,25 +122,12 @@ const RECOMMENDED_SITEMAP = `// ================================================
             },
           });
         }),
-        SI.listener("click", '[data-sf-action="mark-delivered"]', (event) => {
-          const button = event.target.closest('[data-sf-action="mark-delivered"]');
-          const scopeEl =
-            button?.closest("[data-sf-order-id]") ||
-            document.querySelector('[data-sf-page-type="order_confirmation"]');
-          if (!scopeEl) return;
-          sendOrderEmailEngagement("Order Delivered", "Order Delivered", scopeEl);
-        }),
       ],
       onActionEvent: (actionEvent) => {
-        if (window.location.pathname === "/order-success") {
-          const currentOrderId = orderId();
-          if (currentOrderId && window.__MM_SF_SENT_ORDER_PLACED__ !== currentOrderId) {
-            window.__MM_SF_SENT_ORDER_PLACED__ = currentOrderId;
-            window.setTimeout(() => {
-              sendOrderEmailEngagement("Order Placed", "Order Placed");
-            }, 0);
-          }
-        }
+        actionEvent.source = actionEvent.source || {};
+        actionEvent.source.channel = "Web";
+        actionEvent.source.url = window.location.href;
+        actionEvent.source.locale = navigator.language || "en-IN";
         return actionEvent;
       },
     },
@@ -222,27 +135,26 @@ const RECOMMENDED_SITEMAP = `// ================================================
     pageTypeDefault: {
       name: "default",
       interaction: {
-        name: "Default Page View",
-        eventType: "userEngagement",
+        name: SI.PageView || "Default Page View",
       },
     },
 
     pageTypes: [
       {
         name: "Home",
-        isMatch: () => window.location.pathname === "/",
-        interaction: { name: "Home Page View", eventType: "userEngagement" },
+        isMatch: () => currentPath() === "/",
+        interaction: { name: SI.PageView || "Home Page View" },
       },
       {
-        name: "Product Listing",
-        isMatch: () => window.location.pathname === "/shop",
-        interaction: { name: "Product Listing View", eventType: "userEngagement" },
+        name: "Shop",
+        isMatch: () => currentPath() === "/shop",
+        interaction: { name: SI.PageView || "Product Listing View" },
       },
       {
         name: "Product Detail",
         isMatch: () =>
           new Promise((resolve) => {
-            if (!/^\\/product\\/[^/]+\\/?$/.test(window.location.pathname)) {
+            if (!/^\\/product\\/[^/]+$/.test(currentPath())) {
               return resolve(false);
             }
             SI.DisplayUtils.pageElementLoaded('[data-sf-page-type="product"]', "body")
@@ -265,84 +177,62 @@ const RECOMMENDED_SITEMAP = `// ================================================
       },
       {
         name: "Collections",
-        isMatch: () => window.location.pathname === "/collections",
-        interaction: { name: "Collections View", eventType: "userEngagement" },
+        isMatch: () => currentPath() === "/collections",
+        interaction: { name: SI.PageView || "Collections View" },
       },
       {
         name: "About",
-        isMatch: () => window.location.pathname === "/about",
-        interaction: { name: "Our Story View", eventType: "userEngagement" },
+        isMatch: () => currentPath() === "/about",
+        interaction: { name: SI.PageView || "Our Story View" },
       },
       {
         name: "Cart",
-        isMatch: () => window.location.pathname === "/cart",
-        interaction: { name: "Cart View", eventType: "userEngagement" },
+        isMatch: () => currentPath() === "/cart",
+        interaction: { name: SI.PageView || "Cart View" },
       },
       {
         name: "Checkout",
-        isMatch: () => window.location.pathname === "/checkout",
-        interaction: { name: "Checkout Started", eventType: "userEngagement" },
+        isMatch: () => currentPath() === "/checkout",
+        interaction: { name: SI.PageView || "Checkout Started" },
       },
       {
         name: "Order Confirmation",
-        isMatch: () => window.location.pathname === "/order-success",
-        // Standard Purchase is sent once per orderId by src/lib/personalization.js
-        interaction: { name: SI.PageView },
+        isMatch: () => currentPath() === "/order-success",
+        interaction: { name: SI.PageView || "Order Confirmation View" },
       },
       {
         name: "Login",
-        isMatch: () => window.location.pathname === "/login",
-        interaction: { name: "Login View", eventType: "userEngagement" },
+        isMatch: () => currentPath() === "/login",
+        interaction: { name: SI.PageView || "Login View" },
       },
       {
         name: "Registration",
-        isMatch: () => window.location.pathname === "/register",
-        interaction: { name: "Registration View", eventType: "userEngagement" },
+        isMatch: () => currentPath() === "/register",
+        interaction: { name: SI.PageView || "Registration View" },
       },
       {
         name: "Account",
-        isMatch: () => window.location.pathname === "/account",
-        interaction: { name: "Account View", eventType: "userEngagement" },
+        isMatch: () => currentPath() === "/account",
+        interaction: { name: SI.PageView || "Account View" },
       },
     ],
   };
 
   // ----------------------------------------------------
-  // ENSURE CONSENT & INITIALIZE SITEMAP
+  // SYNC CONSENT & INITIALIZE SITEMAP (NO DUPLICATE SI.init)
   // ----------------------------------------------------
-  const registerSitemap = () => {
-    if (typeof SI.updateConsents === "function") {
-      SI.updateConsents([
-        {
-          provider: "MossAndMeridian",
-          purpose: SI.ConsentPurpose.Tracking,
-          status: consentStatus(),
-        },
-      ]);
-    }
-    SI.initSitemap(sitemapConfig);
-    console.log("MOSS & MERIDIAN: Salesforce Personalization sitemap configured.");
-  };
-
-  const configReady =
-    typeof SI.getAnonymousId === "function" && Boolean(SI.getAnonymousId());
-
-  if (configReady) {
-    registerSitemap();
-  } else {
-    SI.init({
-      cookieDomain: window.location.hostname,
-      consents: [
-        {
-          provider: "MossAndMeridian",
-          purpose: SI.ConsentPurpose.Tracking,
-          status: consentStatus(),
-        },
-      ],
-    })
-      .then(registerSitemap)
-      .catch(registerSitemap);
+  if (typeof SI.updateConsents === "function") {
+    SI.updateConsents([
+      {
+        provider: "MossAndMeridian",
+        purpose: SI.ConsentPurpose.Tracking,
+        status: consentStatus(),
+      },
+    ]);
   }
+  SI.initSitemap(sitemapConfig);
+  window.__MM_SF_SITEMAP_INITIALIZED__ = true;
+  console.log("MOSS & MERIDIAN: Salesforce Personalization sitemap configured.");
 })();`;
 
 export default function SalesforcePage() {

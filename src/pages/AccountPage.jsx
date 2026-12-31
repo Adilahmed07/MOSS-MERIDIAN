@@ -43,6 +43,7 @@ export default function AccountPage() {
       {
         orderNumber: nextOrder.orderNumber,
         orderStatus: 'Order Delivered',
+        orderDate: nextOrder.createdAt || '',
         trackingCode: nextOrder.trackingCode || `MM-TRK-${nextOrder.orderNumber}`,
         estimatedDelivery:
           nextOrder.estimatedDelivery || buildEstimatedDeliveryWindow(nextOrder.createdAt),
@@ -58,7 +59,18 @@ export default function AccountPage() {
         paymentMethod: nextOrder.paymentMethod || '',
         ...summary,
       },
-      user ? { id: user.id, email: user.email, fullName: currentName } : null
+      user?.id
+        ? {
+            id: user.id,
+            email: user.email || nextOrder.customer?.email || '',
+            fullName: currentName || nextOrder.customer?.fullName || '',
+          }
+        : nextOrder.customer?.email
+          ? {
+              email: nextOrder.customer.email,
+              fullName: nextOrder.customer.fullName || '',
+            }
+          : null
     );
   };
 

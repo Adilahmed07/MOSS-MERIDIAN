@@ -18,6 +18,8 @@
 const CONSENT_STORAGE_KEY = 'mm_cookie_consent_v1';
 const BEACON_URL_STORAGE_KEY = 'mm_sf_beacon_url_v1';
 const SENT_PURCHASES_STORAGE_KEY = 'mm_sf_sent_purchases_v1';
+const SENT_ORDER_PLACED_STORAGE_KEY = 'mm_sf_sent_order_placed_v1';
+const SENT_ORDER_DELIVERED_STORAGE_KEY = 'mm_sf_sent_order_delivered_v1';
 const BEACON_SCRIPT_ID = 'mm-salesforce-interactions-sdk';
 
 const ALLOWED_SF_HOSTS = [
@@ -44,21 +46,23 @@ export const SF_EVENTS = Object.freeze({
 
 const lastViewTimestamps = new Map();
 const sentPurchaseIds = new Set();
+const sentOrderPlacedIds = new Set();
+const sentOrderDeliveredIds = new Set();
 let consentWarnedOnce = false;
 let sdkWatchTimer = null;
 let sdkHookedRef = null;
 const pendingSdkQueue = [];
 
-export function hasPurchaseBeenSent(orderId) {
+function hasOrderEventBeenSent(orderId, memorySet, storageKey) {
   if (!orderId || typeof window === 'undefined') return false;
   const key = String(orderId);
-  if (sentPurchaseIds.has(key)) return true;
+  if (memorySet.has(key)) return true;
   try {
-    const raw = window.localStorage.getItem(SENT_PURCHASES_STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.includes(key)) {
-      sentPurchaseIds.add(key);
+      memorySet.add(key);
       return true;
     }
   } catch {
@@ -67,21 +71,29 @@ export function hasPurchaseBeenSent(orderId) {
   return false;
 }
 
-function markPurchaseSent(orderId) {
+function markOrderEventSent(orderId, memorySet, storageKey) {
   if (!orderId || typeof window === 'undefined') return;
   const key = String(orderId);
-  sentPurchaseIds.add(key);
+  memorySet.add(key);
   try {
-    const raw = window.localStorage.getItem(SENT_PURCHASES_STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     const existing = raw ? JSON.parse(raw) : [];
     const list = Array.isArray(existing) ? existing : [];
     if (!list.includes(key)) {
       const next = [key, ...list].slice(0, 50);
-      window.localStorage.setItem(SENT_PURCHASES_STORAGE_KEY, JSON.stringify(next));
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
     }
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function hasPurchaseBeenSent(orderId) {
+  return hasOrderEventBeenSent(orderId, sentPurchaseIds, SENT_PURCHASES_STORAGE_KEY);
+}
+
+function markPurchaseSent(orderId) {
+  markOrderEventSent(orderId, sentPurchaseIds, SENT_PURCHASES_STORAGE_KEY);
 }
 
 export function readConsentPreferences() {
@@ -375,10 +387,12 @@ function toSalesforcePayload(eventName, payload, customerIdentity, sdk = null) {
           eventType: 'userEngagement',
           orderId: payload.orderNumber,
           orderStatus: payload.orderStatus || eventName,
+          orderDate: payload.orderDate || '',
           trackingCode: payload.trackingCode || '',
           estimatedDelivery: payload.estimatedDelivery || '',
           botanicalCareTip: payload.botanicalCareTip || '',
           productId: payload.primaryProductId || '',
+          productIds: payload.productIds || '',
           productName: payload.primaryProductName || '',
           productNames: payload.productNames || '',
           productPrice: Number(payload.primaryProductPrice || 0),
@@ -750,6 +764,18 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
       return false;
     }
     markPurchaseSent(payload.orderNumber);
+  } else if (eventName === SF_EVENTS.ORDER_PLACED) {
+    if (!payload?.orderNumber) return false;
+    if (hasOrderEventBeenSent(payload.orderNumber, sentOrderPlacedIds, SENT_ORDER_PLACED_STORAGE_KEY)) {
+      return false;
+    }
+    markOrderEventSent(payload.orderNumber, sentOrderPlacedIds, SENT_ORDER_PLACED_STORAGE_KEY);
+  } else if (eventName === SF_EVENTS.ORDER_DELIVERED) {
+    if (!payload?.orderNumber) return false;
+    if (hasOrderEventBeenSent(payload.orderNumber, sentOrderDeliveredIds, SENT_ORDER_DELIVERED_STORAGE_KEY)) {
+      return false;
+    }
+    markOrderEventSent(payload.orderNumber, sentOrderDeliveredIds, SENT_ORDER_DELIVERED_STORAGE_KEY);
   } else if (
     eventName === SF_EVENTS.PRODUCT_VIEW ||
     eventName === SF_EVENTS.CART_VIEW ||
@@ -800,11 +826,14 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
   // 3. Dispatch to DataCloudInteractions / SalesforceInteractions
   // When c360a.min.js is loaded in <head> with an embedded Sitemap, the Sitemap
   // handles Page/Catalog/Cart/View events via initSitemap + reinit; we send
-  // Identity Sync, standard Purchase (Order Completed), and diagnostic test events directly.
+  // Identity Sync, standard Purchase (Order Completed), order lifecycle custom events
+  // (Order Placed / Order Delivered), and diagnostic test events directly.
   const embeddedSitemapHandlesEvent =
     isHeadBeaconActive() &&
     eventName !== SF_EVENTS.IDENTITY_SYNC &&
     eventName !== SF_EVENTS.ORDER_COMPLETED &&
+    eventName !== SF_EVENTS.ORDER_PLACED &&
+    eventName !== SF_EVENTS.ORDER_DELIVERED &&
     payload?.pageType !== 'diagnostics_test';
 
   if (!embeddedSitemapHandlesEvent) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   buildEstimatedDeliveryWindow,
@@ -11,6 +11,23 @@ import { useCart } from '../context/CartContext';
 import { useConsent } from '../context/ConsentContext';
 import { SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
 import './OrderSuccessPage.css';
+
+function getOrderCustomerIdentity(user, order) {
+  if (user?.id) {
+    return {
+      id: user.id,
+      email: user.email || order?.customer?.email || '',
+      fullName: user.user_metadata?.full_name || order?.customer?.fullName || '',
+    };
+  }
+  if (order?.customer?.email) {
+    return {
+      email: order.customer.email,
+      fullName: order.customer.fullName || '',
+    };
+  }
+  return null;
+}
 
 export default function OrderSuccessPage() {
   const location = useLocation();
@@ -29,25 +46,13 @@ export default function OrderSuccessPage() {
         }
       : null
   );
-  const trackedOrderPlacedRef = useRef('');
 
   const summary = useMemo(() => buildOrderEmailSummary(order), [order]);
 
   useEffect(() => {
     if (!order || !analyticsAllowed) return;
 
-    const customerIdentity = user?.id
-      ? {
-          id: user.id,
-          email: user.email || order.customer?.email || '',
-          fullName: user.user_metadata?.full_name || order.customer?.fullName || '',
-        }
-      : order.customer?.email
-        ? {
-            email: order.customer.email,
-            fullName: order.customer.fullName || '',
-          }
-        : null;
+    const customerIdentity = getOrderCustomerIdentity(user, order);
 
     // Single standard Salesforce Purchase sender (deduplicated per orderNumber across refreshes)
     trackPersonalizationEvent(
@@ -64,14 +69,12 @@ export default function OrderSuccessPage() {
       customerIdentity
     );
 
-    if (trackedOrderPlacedRef.current === order.orderNumber) return;
-    trackedOrderPlacedRef.current = order.orderNumber;
-
     trackPersonalizationEvent(
       SF_EVENTS.ORDER_PLACED,
       {
         orderNumber: order.orderNumber,
         orderStatus: order.status || 'Order Placed',
+        orderDate: order.createdAt || '',
         trackingCode: order.trackingCode,
         estimatedDelivery: order.estimatedDelivery,
         botanicalCareTip: order.botanicalCareTip,
@@ -96,15 +99,14 @@ export default function OrderSuccessPage() {
     const nextOrder = updated || { ...order, status: 'Order Delivered', deliveredAt };
     setOrder(nextOrder);
 
-    const customerIdentity = user
-      ? { id: user.id, email: user.email, fullName: user.user_metadata?.full_name || '' }
-      : null;
+    const customerIdentity = getOrderCustomerIdentity(user, nextOrder);
 
     trackPersonalizationEvent(
       SF_EVENTS.ORDER_DELIVERED,
       {
         orderNumber: nextOrder.orderNumber,
         orderStatus: 'Order Delivered',
+        orderDate: nextOrder.createdAt || '',
         trackingCode: nextOrder.trackingCode,
         estimatedDelivery: nextOrder.estimatedDelivery,
         botanicalCareTip: nextOrder.botanicalCareTip,
