@@ -8,12 +8,14 @@ import {
 } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
+import { useConsent } from '../context/ConsentContext';
 import { SF_EVENTS, trackPersonalizationEvent } from '../lib/personalization';
 import './OrderSuccessPage.css';
 
 export default function OrderSuccessPage() {
   const location = useLocation();
   const { user } = useAuth();
+  const { analyticsAllowed } = useConsent();
   const { getLastOrder, updateOrderStatus } = useCart();
   const initialOrder = location.state?.order || getLastOrder();
   const [order, setOrder] = useState(() =>
@@ -27,36 +29,43 @@ export default function OrderSuccessPage() {
         }
       : null
   );
-  const trackedOrderRef = useRef('');
+  const trackedOrderPlacedRef = useRef('');
 
   const summary = useMemo(() => buildOrderEmailSummary(order), [order]);
 
   useEffect(() => {
-    if (!order || trackedOrderRef.current === order.orderNumber) return;
-    trackedOrderRef.current = order.orderNumber;
+    if (!order || !analyticsAllowed) return;
 
-    const customerIdentity = user
-      ? { id: user.id, email: user.email, fullName: user.user_metadata?.full_name || '' }
-      : null;
+    const customerIdentity = user?.id
+      ? {
+          id: user.id,
+          email: user.email || order.customer?.email || '',
+          fullName: user.user_metadata?.full_name || order.customer?.fullName || '',
+        }
+      : order.customer?.email
+        ? {
+            email: order.customer.email,
+            fullName: order.customer.fullName || '',
+          }
+        : null;
 
+    // Single standard Salesforce Purchase sender (deduplicated per orderNumber across refreshes)
     trackPersonalizationEvent(
       SF_EVENTS.ORDER_COMPLETED,
       {
         orderNumber: order.orderNumber,
-        subtotal: order.subtotal,
-        deliveryFee: order.deliveryFee,
         total: order.total,
         items: order.items.map((i) => ({
           productId: i.id,
-          productName: i.name,
-          category: i.category,
-          price: i.price,
           quantity: i.quantity,
-          imageUrl: i.image || i.fallbackImage || '',
+          price: i.price,
         })),
       },
       customerIdentity
     );
+
+    if (trackedOrderPlacedRef.current === order.orderNumber) return;
+    trackedOrderPlacedRef.current = order.orderNumber;
 
     trackPersonalizationEvent(
       SF_EVENTS.ORDER_PLACED,
@@ -78,7 +87,7 @@ export default function OrderSuccessPage() {
       },
       customerIdentity
     );
-  }, [order, summary, user]);
+  }, [order, summary, user, analyticsAllowed]);
 
   const handleMarkDelivered = () => {
     if (!order) return;

@@ -17,6 +17,7 @@
 
 const CONSENT_STORAGE_KEY = 'mm_cookie_consent_v1';
 const BEACON_URL_STORAGE_KEY = 'mm_sf_beacon_url_v1';
+const SENT_PURCHASES_STORAGE_KEY = 'mm_sf_sent_purchases_v1';
 const BEACON_SCRIPT_ID = 'mm-salesforce-interactions-sdk';
 
 const ALLOWED_SF_HOSTS = [
@@ -42,10 +43,46 @@ export const SF_EVENTS = Object.freeze({
 });
 
 const lastViewTimestamps = new Map();
+const sentPurchaseIds = new Set();
 let consentWarnedOnce = false;
 let sdkWatchTimer = null;
 let sdkHookedRef = null;
 const pendingSdkQueue = [];
+
+export function hasPurchaseBeenSent(orderId) {
+  if (!orderId || typeof window === 'undefined') return false;
+  const key = String(orderId);
+  if (sentPurchaseIds.has(key)) return true;
+  try {
+    const raw = window.localStorage.getItem(SENT_PURCHASES_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.includes(key)) {
+      sentPurchaseIds.add(key);
+      return true;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return false;
+}
+
+function markPurchaseSent(orderId) {
+  if (!orderId || typeof window === 'undefined') return;
+  const key = String(orderId);
+  sentPurchaseIds.add(key);
+  try {
+    const raw = window.localStorage.getItem(SENT_PURCHASES_STORAGE_KEY);
+    const existing = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(existing) ? existing : [];
+    if (!list.includes(key)) {
+      const next = [key, ...list].slice(0, 50);
+      window.localStorage.setItem(SENT_PURCHASES_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function readConsentPreferences() {
   try {
@@ -184,16 +221,19 @@ export function syncSalesforceConsent(prefs) {
 }
 
 function toSalesforcePayload(eventName, payload, customerIdentity, sdk = null) {
+  const cleanEmail = customerIdentity?.email
+    ? String(customerIdentity.email).trim().toLowerCase()
+    : '';
   const userSection =
-    customerIdentity?.id && hasAnalyticsConsent()
+    (customerIdentity?.id || cleanEmail) && hasAnalyticsConsent()
       ? {
           identities: {
-            customerId: customerIdentity.id,
-            emailAddress: customerIdentity.email || undefined,
+            ...(customerIdentity.id ? { customerId: customerIdentity.id } : {}),
+            ...(cleanEmail ? { emailAddress: cleanEmail } : {}),
           },
-          attributes: customerIdentity.fullName
-            ? { fullName: customerIdentity.fullName }
-            : undefined,
+          ...(customerIdentity.fullName
+            ? { attributes: { fullName: customerIdentity.fullName } }
+            : {}),
         }
       : undefined;
 
@@ -313,21 +353,14 @@ function toSalesforcePayload(eventName, payload, customerIdentity, sdk = null) {
         interaction: {
           name: sdk?.OrderInteractionName?.Purchase || 'Purchase',
           order: {
-            id: payload.orderNumber,
+            id: String(payload.orderNumber),
+            totalValue: Number(payload.total || 0),
             currency: 'INR',
-            totalValue: payload.total,
-            subtotal: payload.subtotal,
-            deliveryFee: payload.deliveryFee,
             lineItems: (payload.items || []).map((item) => ({
               catalogObjectType: 'Product',
-              catalogObjectId: item.productId,
-              quantity: item.quantity,
-              price: item.price,
-              attributes: {
-                name: item.productName,
-                category: item.category,
-                imageUrl: item.imageUrl,
-              },
+              catalogObjectId: String(item.productId),
+              quantity: Number(item.quantity || 1),
+              price: Number(item.price || 0),
             })),
           },
         },
@@ -382,8 +415,21 @@ function toSalesforcePayload(eventName, payload, customerIdentity, sdk = null) {
 
 function dispatchToSdk(sdk, eventName, sfEvent) {
   try {
-    sdk.sendEvent(sfEvent);
-    console.info(`[MOSS & MERIDIAN][Salesforce SDK -> sendEvent] ${eventName}`);
+    const result = sdk.sendEvent(sfEvent);
+    if (result && typeof result.then === 'function') {
+      result
+        .then(() => {
+          console.info(`[MOSS & MERIDIAN][Salesforce SDK -> sendEvent] ${eventName}`);
+        })
+        .catch((err) => {
+          console.warn(
+            `[MOSS & MERIDIAN][Salesforce SDK Async Error] ${eventName}:`,
+            err?.message || err
+          );
+        });
+    } else {
+      console.info(`[MOSS & MERIDIAN][Salesforce SDK -> sendEvent] ${eventName}`);
+    }
     return true;
   } catch (err) {
     console.warn(`[MOSS & MERIDIAN][Salesforce SDK Error] ${eventName}:`, err?.message || err);
@@ -696,7 +742,15 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
   startSdkWatcher();
 
   const now = Date.now();
-  if (
+  if (eventName === SF_EVENTS.ORDER_COMPLETED) {
+    if (!payload?.orderNumber || !Array.isArray(payload?.items) || payload.items.length === 0) {
+      return false;
+    }
+    if (hasPurchaseBeenSent(payload.orderNumber)) {
+      return false;
+    }
+    markPurchaseSent(payload.orderNumber);
+  } else if (
     eventName === SF_EVENTS.PRODUCT_VIEW ||
     eventName === SF_EVENTS.CART_VIEW ||
     eventName === SF_EVENTS.CATEGORY_VIEW ||
@@ -745,11 +799,12 @@ export function trackPersonalizationEvent(eventName, payload = {}, customerIdent
 
   // 3. Dispatch to DataCloudInteractions / SalesforceInteractions
   // When c360a.min.js is loaded in <head> with an embedded Sitemap, the Sitemap
-  // handles Page/Catalog/Cart/Purchase events via initSitemap + reinit; we still
-  // send Identity Sync and explicit diagnostic test events directly.
+  // handles Page/Catalog/Cart/View events via initSitemap + reinit; we send
+  // Identity Sync, standard Purchase (Order Completed), and diagnostic test events directly.
   const embeddedSitemapHandlesEvent =
     isHeadBeaconActive() &&
     eventName !== SF_EVENTS.IDENTITY_SYNC &&
+    eventName !== SF_EVENTS.ORDER_COMPLETED &&
     payload?.pageType !== 'diagnostics_test';
 
   if (!embeddedSitemapHandlesEvent) {

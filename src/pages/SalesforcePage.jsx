@@ -206,10 +206,7 @@ const RECOMMENDED_SITEMAP = `// ================================================
         }),
       ],
       onActionEvent: (actionEvent) => {
-        if (
-          actionEvent?.interaction?.name === SI.OrderInteractionName.Purchase &&
-          window.location.pathname === "/order-success"
-        ) {
+        if (window.location.pathname === "/order-success") {
           const currentOrderId = orderId();
           if (currentOrderId && window.__MM_SF_SENT_ORDER_PLACED__ !== currentOrderId) {
             window.__MM_SF_SENT_ORDER_PLACED__ = currentOrderId;
@@ -288,22 +285,9 @@ const RECOMMENDED_SITEMAP = `// ================================================
       },
       {
         name: "Order Confirmation",
-        isMatch: () =>
-          new Promise((resolve) => {
-            if (window.location.pathname !== "/order-success") return resolve(false);
-            SI.DisplayUtils.pageElementLoaded('[data-sf-page-type="order_confirmation"]', "body")
-              .then((el) => resolve(Boolean(el)))
-              .catch(() => resolve(false));
-          }),
-        interaction: {
-          name: SI.OrderInteractionName.Purchase,
-          order: {
-            id: () => orderId() || "MM-DEMO-ORDER",
-            totalValue: () => orderTotal(),
-            currency: "INR",
-            lineItems: () => orderLineItems(),
-          },
-        },
+        isMatch: () => window.location.pathname === "/order-success",
+        // Standard Purchase is sent once per orderId by src/lib/personalization.js
+        interaction: { name: SI.PageView },
       },
       {
         name: "Login",
